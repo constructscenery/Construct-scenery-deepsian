@@ -1599,6 +1599,9 @@ export type CrewRate = {
   commercial_daily_rate?: string | null;
   commercial_overtime_rate?: string | null;
   commercial_weekly_rate?: string | null;
+  /** Sunday day rate — null means Auto (2 × day rate). Commercial null = Auto (Sunday + uplift %, else 2 × commercial day). */
+  sunday_rate?: string | null;
+  commercial_sunday_rate?: string | null;
   rate_year: string;
   rate_type: 'bectu' | 'non_bectu';
   effective_from: string | null;
@@ -1611,7 +1614,8 @@ export type CrewRate = {
 
 /** Fields a rate change can send (RC). Numbers as text; null clears (commercial → Auto). */
 export type CrewRateChange = Partial<Record<
-  'daily_rate' | 'overtime_rate' | 'weekly_rate' | 'commercial_daily_rate' | 'commercial_overtime_rate' | 'commercial_weekly_rate',
+  'daily_rate' | 'overtime_rate' | 'weekly_rate' | 'commercial_daily_rate' | 'commercial_overtime_rate' | 'commercial_weekly_rate'
+  | 'sunday_rate' | 'commercial_sunday_rate',
   string | null
 >> & { change_note?: string | null };
 

@@ -144,6 +144,29 @@ describe('TECH-01 golden master: new calculator === original saveEntries maths',
       const r = await calc.resolveRates(card({ ...base, commercial_daily_rate: '400.00' }), { ...args, rateOverride: '380', multiplier: 1.1, commercial: true });
       expect(r).toMatchObject({ dailyRate: 380, otRate: 60, source: 'override' });
     });
+    test('Sunday: none set = Auto (2 × day rate, as before); a Set Sunday rate is used as entered', async () => {
+      let r = await calc.resolveRates(card(base), { ...args, multiplier: 1 });
+      expect(r.sundayRate).toBeNull();
+      r = await calc.resolveRates(card({ ...base, sunday_rate: '700.00' }), { ...args, multiplier: 1 });
+      expect(r.sundayRate).toBe(700);
+      const sun = [{ day_of_week: 'Sunday', full_day_worked: true, overtime_hours: '0' }];
+      const crew = { employment_status: 'paye' };
+      expect(calc.computeTotals(calc.normaliseEntries('ts', sun), { dailyRate: 320, otRate: 48 }, crew).seventh_day_payment).toBe(640);
+      expect(calc.computeTotals(calc.normaliseEntries('ts', sun), { dailyRate: 320, otRate: 48, sundayRate: 700 }, crew).seventh_day_payment).toBe(700);
+    });
+    test('Commercial Sunday: Set commercial → as entered; else Sunday + uplift; else Auto (2 × commercial day)', async () => {
+      let r = await calc.resolveRates(card({ ...base, sunday_rate: '700.00', commercial_sunday_rate: '900.00' }), { ...args, multiplier: 1.1, commercial: true });
+      expect(r.sundayRate).toBe(900);
+      r = await calc.resolveRates(card({ ...base, sunday_rate: '700.00' }), { ...args, multiplier: 1.1, commercial: true });
+      expect(r.sundayRate).toBe(770);
+      r = await calc.resolveRates(card({ ...base, commercial_daily_rate: '400.00' }), { ...args, multiplier: 1.1, commercial: true });
+      expect(r.sundayRate).toBeNull();
+      expect(calc.sundayRateOf(r)).toBe(800);
+    });
+    test('a manual rate override pays Sunday at 2 × the override (card Sunday ignored)', async () => {
+      const r = await calc.resolveRates(card({ ...base, sunday_rate: '700.00' }), { ...args, rateOverride: '380' });
+      expect(calc.sundayRateOf(r)).toBe(760);
+    });
     test('commercialRate helper', () => {
       expect(calc.commercialRate(320, null, 1.1)).toBe(352);
       expect(calc.commercialRate(320, '400.50', 1.1)).toBe(400.5);

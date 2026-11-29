@@ -88,6 +88,10 @@ export class Timesheet {
   @Column({ type: 'decimal', precision: 10, scale: 2, name: 'applied_overtime_rate', nullable: true })
   appliedOvertimeRate: number | null;
 
+  /** Sunday day rate this timesheet was last priced with (snapshot). */
+  @Column({ type: 'decimal', precision: 10, scale: 2, name: 'applied_sunday_rate', nullable: true })
+  appliedSundayRate: number | null;
+
   @Column({ type: 'uuid', name: 'created_by', nullable: true })
   createdById: string | null;
 

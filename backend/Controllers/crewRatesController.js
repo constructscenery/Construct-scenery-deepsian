@@ -8,14 +8,17 @@ const RATE_MANAGER_ROLES = ['managing_director', 'construction_accountant', 'con
 const canManageRates = (role) => RATE_MANAGER_ROLES.includes(role);
 
 // Every money column a rate version holds. Commercial NULL = Auto (standard × uplift %).
+// sunday_rate NULL = Auto (2 × day rate); commercial_sunday_rate NULL = Auto (Set Sunday × uplift, else 2 × commercial day).
 const RATE_FIELDS = [
   'daily_rate', 'overtime_rate', 'weekly_rate',
   'commercial_daily_rate', 'commercial_overtime_rate', 'commercial_weekly_rate',
+  'sunday_rate', 'commercial_sunday_rate',
 ];
 const rateColumns = (alias = '') => {
   const a = alias ? `${alias}.` : '';
   return `${a}id, ${a}trade, ${a}rank, ${a}daily_rate, ${a}overtime_rate, ${a}weekly_rate,
               ${a}commercial_daily_rate, ${a}commercial_overtime_rate, ${a}commercial_weekly_rate,
+              ${a}sunday_rate, ${a}commercial_sunday_rate,
               ${a}rate_year, ${a}rate_type, ${a}effective_from::text AS effective_from, ${a}effective_to::text AS effective_to,
               ${a}created_by, ${a}change_note, ${a}created_at`;
 };
@@ -190,8 +193,9 @@ const updateRate = async (req, res) => {
         `UPDATE bectu_rates SET
            daily_rate = $1, overtime_rate = $2, weekly_rate = $3,
            commercial_daily_rate = $4, commercial_overtime_rate = $5, commercial_weekly_rate = $6,
-           created_by = $7, change_note = $8
-         WHERE id = $9
+           sunday_rate = $7, commercial_sunday_rate = $8,
+           created_by = $9, change_note = $10
+         WHERE id = $11
          RETURNING ${RATE_COLUMNS}`,
         [...RATE_FIELDS.map(f => next[f]), userId, note, existing.id]
       ));
@@ -206,8 +210,9 @@ const updateRate = async (req, res) => {
            (trade, rank, rate_year, rate_type,
             daily_rate, overtime_rate, weekly_rate,
             commercial_daily_rate, commercial_overtime_rate, commercial_weekly_rate,
+            sunday_rate, commercial_sunday_rate,
             effective_from, created_by, change_note)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, ${UK_TODAY_SQL}, $11, $12)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, ${UK_TODAY_SQL}, $13, $14)
          RETURNING ${RATE_COLUMNS}`,
         [existing.trade, existing.rank, existing.rate_year, existing.rate_type,
           ...RATE_FIELDS.map(f => next[f]), userId, note]
@@ -269,7 +274,8 @@ const importChecks = async (q, records, effectiveFrom, rateYear) => {
   if (!grades.length) return { blocked: [], overrides: [] };
   const { rows: current } = await q.query(
     `SELECT trade, rank, rate_year, effective_from::text AS effective_from,
-            commercial_daily_rate, commercial_overtime_rate, commercial_weekly_rate
+            commercial_daily_rate, commercial_overtime_rate, commercial_weekly_rate,
+            sunday_rate, commercial_sunday_rate
      FROM bectu_rates
      WHERE effective_to IS NULL AND COALESCE(rate_type, 'bectu') = 'bectu'
        AND (trade, rank) IN (SELECT * FROM unnest($1::text[], $2::text[]))`,
@@ -280,12 +286,14 @@ const importChecks = async (q, records, effectiveFrom, rateYear) => {
     .filter(c => c.effective_from && c.effective_from >= date && !(c.rate_year === rateYear && c.effective_from === date))
     .map(c => ({ trade: c.trade, rank: c.rank, current_from: c.effective_from, current_rate_year: c.rate_year }));
   const overrides = current
-    .filter(c => c.commercial_daily_rate != null || c.commercial_overtime_rate != null || c.commercial_weekly_rate != null)
+    .filter(c => c.commercial_daily_rate != null || c.commercial_overtime_rate != null || c.commercial_weekly_rate != null
+      || c.sunday_rate != null || c.commercial_sunday_rate != null)
     .filter(c => !(c.rate_year === rateYear && c.effective_from === date))
     .map(c => ({
       trade: c.trade, rank: c.rank,
       commercial_daily_rate: c.commercial_daily_rate, commercial_overtime_rate: c.commercial_overtime_rate,
       commercial_weekly_rate: c.commercial_weekly_rate,
+      sunday_rate: c.sunday_rate, commercial_sunday_rate: c.commercial_sunday_rate,
     }));
   return { blocked, overrides };
 };

@@ -1160,6 +1160,9 @@ export default function TimesheetsPage() {
   // Use gross_total (pre-VAT) for Net stat, grand_total (inc. VAT) for Gross stat
   const totalNet  = nonDraftSheets.reduce((acc, s) => acc + (s.gross_total ? parseFloat(s.gross_total) : (s.grand_total ? parseFloat(s.grand_total) : 0)), 0);
   const totalGross = nonDraftSheets.reduce((acc, s) => acc + (s.grand_total ? parseFloat(s.grand_total) : 0), 0);
+  // Draft total — same net (pre-VAT) basis as Total Net, for timesheets not yet sent
+  const draftSheets = sheets.filter(s => s.status === 'draft'); // TimesheetStatus.DRAFT
+  const totalDraft  = draftSheets.reduce((acc, s) => acc + (s.gross_total ? parseFloat(s.gross_total) : (s.grand_total ? parseFloat(s.grand_total) : 0)), 0);
 
   const toggleRow = (id: string) => {
     setExpandedRows(prev => {
@@ -1691,11 +1694,12 @@ export default function TimesheetsPage() {
         </div>
 
         {/* Stats row */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
           {[
             { label: 'Crew on Sheet',      value: loading ? null : crewOnSheet,                   sub: selectedProdName || 'this production' },
             { label: 'Invoices Received',  value: loading ? null : `${invoicesReceived} / ${crewOnSheet}`, sub: `${crewOnSheet - invoicesReceived} outstanding` },
             { label: 'Total Net',          value: loading ? null : `£${totalNet.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, sub: 'non-draft timesheets' },
+            { label: 'Draft Total',        value: loading ? null : `£${totalDraft.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, sub: `${draftSheets.length} draft timesheet${draftSheets.length === 1 ? '' : 's'} · not yet sent` },
             {
               label: 'Paper Hard Copies',
               value: loading || weeklyDocsLoading ? null : `${weeklyDocs.length} PDF${weeklyDocs.length === 1 ? '' : 's'}`,

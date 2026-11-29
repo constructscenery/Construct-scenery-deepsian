@@ -318,6 +318,9 @@ export default function TimesheetDetailPage() {
   const rateMultiplier = parseFloat(String(ts?.effective_rate_multiplier ?? '1')) || 1;
   const dailyRate = parseFloat(String(ts?.daily_rate    ?? '0')) || 0;
   const otRate    = parseFloat(String(ts?.overtime_rate ?? '0')) || 0;
+  // Sunday day rate from the rate card; none set = 2 × day rate (the same rule the server uses)
+  const sundaySet  = ts?.sunday_rate != null && ts?.sunday_rate !== '' ? parseFloat(String(ts.sunday_rate)) : NaN;
+  const sundayRate = Number.isFinite(sundaySet) ? sundaySet : dailyRate * 2.0;
 
   // ── Real-time totals calculated from current form state ────────────────────
   // Saturday has no weekend premium; paid at normal day rate. Only Sunday has premium (double time).
@@ -335,7 +338,7 @@ export default function TimesheetDetailPage() {
   const foodTotal    = mealTotal;
 
   const weeklyRate     = dailyRate * stdDays;
-  const sundayPay     = sunWorked ? dailyRate * 2.0  : 0;
+  const sundayPay     = sunWorked ? sundayRate : 0;
   const overtimeAmount = totalOTHours * otRate;
   const netTotalAmount = weeklyRate + sundayPay + overtimeAmount + mealTotal + travelTotal + mileageTotal + perDiemTotal + adHocTotal;
   const grossTotal    = netTotalAmount;

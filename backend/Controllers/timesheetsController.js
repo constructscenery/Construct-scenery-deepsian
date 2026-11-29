@@ -9,7 +9,7 @@ const csvParse                     = require('csv-parse/sync');
 const {
   resolveRates, normaliseEntries, computeTotals, recalculateAndStore,
   displayDailyRateSql, displayOvertimeRateSql, displayRateMultiplierSql, PRODUCTION_RATE_CARD_COLUMNS, rateMultiplierFor, applyMultiplier,
-  commercialRate, isCommercialCard,
+  commercialRate, isCommercialCard, displaySundayRateSql, sundayRateOf,
 } = require('../services/timesheetCalc');
 const { unknownSetCodes, setCodeWarnings } = require('../services/setCodeService');
 
@@ -463,6 +463,7 @@ const getTimesheetById = async (req, res) => {
               p.id AS prod_id, p.name AS prod_name,
               ${displayDailyRateSql()} AS daily_rate,
               ${displayOvertimeRateSql()} AS overtime_rate,
+              ${displaySundayRateSql()} AS sunday_rate,
               ${displayRateMultiplierSql()} AS effective_rate_multiplier
        FROM   timesheets t
        JOIN   crew_members cm ON t.crew_member_id = cm.id
@@ -535,7 +536,7 @@ const saveEntries = async (req, res) => {
     // multiplies the rate-card rates (never a manual rate_override).
     // RC-02: commercial productions use the version's Set commercial rates where present.
     const rateMultiplier = rateMultiplierFor(ts);
-    const { dailyRate, otRate } = await resolveRates(client, {
+    const { dailyRate, otRate, sundayRate } = await resolveRates(client, {
       trade: ts.crew_trade,
       rank: effectiveRank,
       weekEndingDate: ts.week_ending_date,
@@ -576,19 +577,20 @@ const saveEntries = async (req, res) => {
       weekly_rate: weeklyRate, sixth_day_payment: sixthDayPayment, seventh_day_payment: seventhDayPayment,
       overtime_amount: overtimeAmount, meal_allowance_total: mealAllowance, mileage_and_travel: mileageAndTravel,
       gross_total: grossTotal, vat, grand_total: grandTotal,
-    } = computeTotals(rows, { dailyRate, otRate }, ts);
+    } = computeTotals(rows, { dailyRate, otRate, sundayRate }, ts);
 
     const { rows: [updated] } = await client.query(
       `UPDATE timesheets SET
          weekly_rate = $1, sixth_day_payment = $2, seventh_day_payment = $3,
          overtime_amount = $4, meal_allowance_total = $5, mileage_and_travel = $6,
          vat = $7, gross_total = $8, grand_total = $9,
-         rate_multiplier = $11, applied_daily_rate = $12, applied_overtime_rate = $13,
+         rate_multiplier = $11, applied_daily_rate = $12, applied_overtime_rate = $13, applied_sunday_rate = $14,
          amended_at = CASE WHEN status = 'distributed' THEN NOW() ELSE amended_at END
        WHERE id = $10
        RETURNING *`,
       [weeklyRate, sixthDayPayment, seventhDayPayment, overtimeAmount,
-       mealAllowance, mileageAndTravel, vat, grossTotal, grandTotal, req.params.id, rateMultiplier, dailyRate, otRate]
+       mealAllowance, mileageAndTravel, vat, grossTotal, grandTotal, req.params.id, rateMultiplier, dailyRate, otRate,
+       sundayRateOf({ dailyRate, sundayRate })]
     );
 
     await client.query('COMMIT');
@@ -1765,6 +1767,8 @@ const importRateOf = r => ({
   overtime_rate: parseFloat(r.overtime_rate || 0),
   commercial_daily_rate: r.commercial_daily_rate ?? null,
   commercial_overtime_rate: r.commercial_overtime_rate ?? null,
+  sunday_rate: r.sunday_rate ?? null,
+  commercial_sunday_rate: r.commercial_sunday_rate ?? null,
 });
 
 // Same choice as timesheetCalc.resolveRates: the week's rate year, the version in force that week (RC-02);
@@ -1926,14 +1930,21 @@ const parseImportTimesheetRow = (row, idx, context) => {
   // CS-08: commercial productions uplift rate-card rates (never a Rate Override).
   // RC-02: a Set commercial rate on the version is used as entered instead of the uplift.
   const rateMultiplier = rateMultiplierFor(production);
+  // Sunday (same rule as timesheetCalc.resolveRates): a Set rate, else null = 2 × the day rate
+  const cardSunday = rates.sunday_rate != null ? Number(rates.sunday_rate) : null;
+  let setSunday = cardSunday;
   if (isCommercialCard(production)) {
     rates.daily_rate = commercialRate(rates.daily_rate, rates.commercial_daily_rate, rateMultiplier);
     rates.overtime_rate = commercialRate(rates.overtime_rate, rates.commercial_overtime_rate, rateMultiplier);
+    setSunday = rates.commercial_sunday_rate != null ? Number(rates.commercial_sunday_rate)
+      : (cardSunday != null ? applyMultiplier(cardSunday, rateMultiplier) : null);
   } else if (rateMultiplier !== 1) {
     rates.daily_rate = applyMultiplier(rates.daily_rate, rateMultiplier);
     rates.overtime_rate = applyMultiplier(rates.overtime_rate, rateMultiplier);
+    setSunday = cardSunday != null ? applyMultiplier(cardSunday, rateMultiplier) : null;
   }
   const dailyRate = rateOverride != null ? rateOverride : rates.daily_rate;
+  const sundayRate = sundayRateOf({ dailyRate, sundayRate: rateOverride != null ? null : setSunday });
   const otRate = rates.overtime_rate || (dailyRate > 0 ? (dailyRate / 9.5 * 1.5) : 0);
 
   const workedEntries = entries.filter(e => e.full_day_worked);
@@ -1943,7 +1954,7 @@ const parseImportTimesheetRow = (row, idx, context) => {
 
   const weeklyRate = dailyRate * stdDays;
   const sixthDayPayment = 0;
-  const seventhDayPayment = sunday ? dailyRate * 2.0 : 0;
+  const seventhDayPayment = sunday ? sundayRate : 0;
   const totalOtHours = entries.reduce((s, e) => s + e.overtime_hours, 0);
   const overtimeAmount = totalOtHours * otRate;
 
@@ -1984,6 +1995,7 @@ const parseImportTimesheetRow = (row, idx, context) => {
     rate_multiplier: rateMultiplier,
     daily_rate: dailyRate,
     overtime_rate: otRate,
+    sunday_rate: sundayRate,
     days_worked: workedEntries.length,
     overtime_hours: totalOtHours,
     weekly_rate: weeklyRate,
@@ -2030,7 +2042,7 @@ const previewImport = async (req, res) => {
     'SELECT id, crew_number, first_name, last_name, email, crew_trade, crew_rank, employment_status, vat_registration_number, is_active FROM crew_members'
   );
   const { rows: bectuRates } = await db.query(
-    'SELECT trade, rank, rate_year, daily_rate, overtime_rate, commercial_daily_rate, commercial_overtime_rate, effective_from::text FROM bectu_rates'
+    'SELECT trade, rank, rate_year, daily_rate, overtime_rate, sunday_rate, commercial_daily_rate, commercial_overtime_rate, commercial_sunday_rate, effective_from::text FROM bectu_rates'
   );
   const { rows: existingTimesheets } = await db.query(
     'SELECT id, crew_member_id, production_id, week_ending_date::text, status FROM timesheets'
@@ -2085,7 +2097,7 @@ const importCSV = async (req, res) => {
     'SELECT id, crew_number, first_name, last_name, email, crew_trade, crew_rank, employment_status, vat_registration_number, is_active FROM crew_members'
   );
   const { rows: bectuRates } = await db.query(
-    'SELECT trade, rank, rate_year, daily_rate, overtime_rate, commercial_daily_rate, commercial_overtime_rate, effective_from::text FROM bectu_rates'
+    'SELECT trade, rank, rate_year, daily_rate, overtime_rate, sunday_rate, commercial_daily_rate, commercial_overtime_rate, commercial_sunday_rate, effective_from::text FROM bectu_rates'
   );
   const { rows: existingTimesheets } = await db.query(
     'SELECT id, crew_member_id, production_id, week_ending_date::text, status FROM timesheets'
@@ -2140,7 +2152,7 @@ const importCSV = async (req, res) => {
                weekly_rate = $3, sixth_day_payment = $4, seventh_day_payment = $5,
                overtime_amount = $6, meal_allowance_total = $7, mileage_and_travel = $8,
                vat = $9, gross_total = $10, grand_total = $11,
-               rate_multiplier = $13, applied_daily_rate = $14, applied_overtime_rate = $15,
+               rate_multiplier = $13, applied_daily_rate = $14, applied_overtime_rate = $15, applied_sunday_rate = $16,
                updated_at = NOW()
              WHERE id = $12`,
             [
@@ -2149,6 +2161,7 @@ const importCSV = async (req, res) => {
               item.overtime_amount, item.meal_allowance_total, item.mileage_and_travel,
               item.vat, item.gross_total, item.grand_total,
               timesheetId, item.rate_multiplier ?? 1, item.daily_rate ?? null, item.overtime_rate ?? null,
+              item.sunday_rate ?? null,
             ]
           );
           await client.query('DELETE FROM timesheet_entries WHERE timesheet_id = $1', [timesheetId]);
@@ -2167,8 +2180,8 @@ const importCSV = async (req, res) => {
                (crew_member_id, production_id, week_ending_date, status, created_by,
                 rank_override, rate_override, weekly_rate, sixth_day_payment, seventh_day_payment,
                 overtime_amount, meal_allowance_total, mileage_and_travel, vat, gross_total, grand_total, rate_multiplier,
-                applied_daily_rate, applied_overtime_rate)
-             VALUES ($1,$2,$3,'draft',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+                applied_daily_rate, applied_overtime_rate, applied_sunday_rate)
+             VALUES ($1,$2,$3,'draft',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
              RETURNING id`,
             [
               item.crew_member_id, item.production_id, item.week_ending_date, req.user?.id || null,
@@ -2176,7 +2189,7 @@ const importCSV = async (req, res) => {
               item.weekly_rate, item.sixth_day_payment, item.seventh_day_payment,
               item.overtime_amount, item.meal_allowance_total, item.mileage_and_travel,
               item.vat, item.gross_total, item.grand_total, item.rate_multiplier ?? 1,
-              item.daily_rate ?? null, item.overtime_rate ?? null,
+              item.daily_rate ?? null, item.overtime_rate ?? null, item.sunday_rate ?? null,
             ]
           );
           timesheetId = newTs.id;

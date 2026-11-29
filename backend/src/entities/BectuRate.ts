@@ -36,6 +36,14 @@ export class BectuRate {
   @Column({ type: 'decimal', precision: 10, scale: 2, name: 'commercial_weekly_rate', nullable: true })
   commercialWeeklyRate: number | null;
 
+  /** NULL = Auto: 2 × day rate. */
+  @Column({ type: 'decimal', precision: 10, scale: 2, name: 'sunday_rate', nullable: true })
+  sundayRate: number | null;
+
+  /** NULL = Auto: Set standard Sunday rate × uplift, else 2 × the commercial day rate. */
+  @Column({ type: 'decimal', precision: 10, scale: 2, name: 'commercial_sunday_rate', nullable: true })
+  commercialSundayRate: number | null;
+
   @Column({ type: 'text', name: 'rate_year', default: '2026/27' })
   rateYear: string;
 

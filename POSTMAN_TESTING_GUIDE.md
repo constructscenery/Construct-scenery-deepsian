@@ -2065,13 +2065,14 @@ All three staff roles have full access; Guest can only `GET`. Header and lines c
 
 Reads the local copy of Xero sales invoices (`xero_invoices`). Only Xero `AUTHORISED` and `PAID` invoices are shown. `sales_status` is derived: `paid` (nothing due) · `overdue` (amount due, past due date) · `outstanding` (amount due, not yet due). Guest can `GET`; only the three staff roles can allocate.
 
-- **GET** `{{baseUrl}}/api/sales/invoices?status=overdue,outstanding&production_id=unallocated&date_from=2026-10-01&date_to=2026-10-31&search=0041` → **200** (`production_id` = a uuid or `unallocated`; date range is on invoice date; `search` = invoice number)
+- **GET** `{{baseUrl}}/api/sales/invoices?status=overdue,outstanding&production_id=unallocated&date_from=2026-10-01&date_to=2026-10-31&search=0041` → **200** (`production_id` = a uuid or `unallocated`; date range is on invoice date; `search` matches invoice number, customer (Xero contact) or Xero reference — CS-07). Each row includes `contact_name` (Customer column) and `allocation_source` (`auto` | `manual` | null)
 - **GET** `{{baseUrl}}/api/sales/invoices/export?<same filters>` → **200** CSV download `sales-invoices-YYYY-MM-DD.csv`
-- **GET** `{{baseUrl}}/api/sales/invoices/<id>` → **200** invoice + `suggested_production` (set when exactly one production code appears in the Xero reference) + `suggestion_count`
-- **PATCH** `{{baseUrl}}/api/sales/invoices/<id>/allocation` `{ "production_id": "<uuid>" }` → **200** · `{ "production_id": null }` unallocates · **400** unknown production
+- **GET** `{{baseUrl}}/api/sales/invoices/<id>` → **200** invoice + `suggested_production` (set when exactly one production code appears in the Xero reference **as a whole word** — `CS1` no longer matches `CS10`) + `suggestion_count`
+- **PATCH** `{{baseUrl}}/api/sales/invoices/<id>/allocation` `{ "production_id": "<uuid>" }` → **200** · `{ "production_id": null }` unallocates · **400** unknown production. Any manual allocate/unallocate sets `allocation_source: "manual"`, and auto-link never touches that invoice again
 - **GET** `{{baseUrl}}/api/sales/summary` → **200** `{ productions: [...], totals: {...} }` — one row per production with allocated invoices: `total_invoiced`, `received`, `outstanding`, `overdue` (unallocated invoices are in the Unallocated filter)
 - **GET** `{{baseUrl}}/api/sales/invoices/<id>/notes` → **200** `{ available, notes: [{ text, user, date }] }` — comments left on the invoice in Xero, read live; `available: false` when Xero can't be asked right now
 - **GET** `{{baseUrl}}/api/sales/unallocated-reminder` → **200** `{ "count": 3, "days": 7 }` (invoices unallocated for over 7 days since first synced)
+- **POST** `{{baseUrl}}/api/sales/auto-allocate` → **200** `{ "allocated": 4 }` (CS-06) — links every never-touched, unallocated Authorised/Paid invoice whose reference contains exactly one production code (3+ characters) as a whole word; audited as `sales_invoice_auto_allocated`. Also runs automatically after every Xero sync. Staff roles only.
 
 ---
 
@@ -2092,10 +2093,87 @@ Tokens are stored AES-256-GCM encrypted (`ENCRYPTION_KEY`). The state parameter 
 - **GET** `{{baseUrl}}/api/xero/status` → **200** `{ configured, status: connected | needs_reconnect | disconnected | not_connected, tenant_name, connected_at, connected_by_name, last_synced_at, last_sync_attempt_at, last_sync_status, last_sync_error, last_sync_count }` — all roles; never returns tokens
 - **GET** `{{baseUrl}}/api/xero/connect` → **200** `{ url }` (Managing Director only) — open `url` in the browser to reach Xero's consent screen
 - **GET** `/api/public/xero/callback?code=…&state=…` — Xero redirects the browser here (no token needed); redirects on to `/sales?xero=connected` (or `cancelled` / `error&message=…`) and starts the first full sync in the background
-- **POST** `{{baseUrl}}/api/xero/sync` `{ "mode": "manual" }` → **200** `{ ran: true, count, status }` · `{ ran: false, reason: "already_running" }` · **409** not connected / connection expired · **502** Xero error (cached data kept). `"mode": "auto"` is what the Sales page sends on open: it does nothing if Xero is not connected or a sync ran in the last 5 minutes. Staff roles only.
+- **POST** `{{baseUrl}}/api/xero/sync` `{ "mode": "manual" }` → **200** `{ ran: true, count, auto_allocated, status }` · `{ ran: false, reason: "already_running" }` · **409** not connected / connection expired · **502** Xero error (cached data kept). `"mode": "auto"` is what the Sales page sends on open: it does nothing if Xero is not connected or a sync ran in the last 5 minutes. Staff roles only.
 - **DELETE** `{{baseUrl}}/api/xero/connection` → **200** status (Managing Director only) — revokes the token at Xero, stops syncing; synced invoices and allocations stay
 
 **Sync rules.** Only sales invoices (`Type == "ACCREC"`) are pulled, 1,000 per page. After the first full sync, only invoices changed since the last successful sync are requested (`If-Modified-Since`). One sync runs at a time. A nightly sync runs at 02:30 UK time so the Xero refresh token never lapses (it expires after 60 days unused). If Xero rejects the refresh token the status becomes `needs_reconnect` and the Managing Director reconnects from the Xero line on the Sales page.
+
+---
+
+## DASHBOARD & PRODUCTION REPORTING (Nov 2026 — CS-01 … CS-08)
+
+All money here is **live and ex VAT**: draft timesheets count as soon as they are saved; POs count once Issued (Issued, Invoice Received, Pending Approval, Approved — not Draft, Submitted or Voided); plant & hire is included in materials. The Cost Report shows booked figures only (approved POs, processed pay runs) and, since the 24-Nov feedback round, is ex VAT too — see below. Management costs = labour days and POs on a universal *management* set code; they are reported separately and kept out of Profit / Loss.
+
+**Dashboard (CS-01)**
+- **GET** `{{baseUrl}}/api/dashboard/production-pl` → **200** `{ generated_at, vat_basis: "ex_vat", productions: [{ production_id, production_name, contract_type, budget_revenue, invoiced_to_date, labour_charged, labour_booked, labour_unbooked, draft_timesheets, materials_charged, materials_po, materials_po_approved, materials_hire, management_costs, profit_loss, profit_pct }], totals }` — active productions only. `budget_revenue` = agreed price (On a Price) or Σ budget lines (Cost Plus); `null` when no budget (then `profit_loss` is `null`). `/api/dashboard/cost-summary` is unchanged.
+
+**Production history (CS-05)** — guest can read
+- **GET** `{{baseUrl}}/api/productions/<id>/history` → **200** `{ production, summary (same shape as a production-pl row), weeks: [{ week_ending_date, labour_total, labour_management, crew_count, timesheet_count, draft_count, po_total, po_management, po_count, total }] }` — newest week first; POs are bucketed into the Mon–Sun week of `date_of_po`
+- **GET** `{{baseUrl}}/api/productions/<id>/history/weeks/2026-11-22` → **200** `{ timesheets: [{ timesheet_id, name, trade, rank, status, paid, days_worked, overtime_hours, sets, net }], purchase_orders: [{ …, counts_in_costs }], totals }` · **400** not a date
+- **GET** `{{baseUrl}}/api/productions/<id>/set-costs` → **200** `{ rows: [{ set_code, set_name, source: production | unknown | management | unassigned, labour, materials, total }], totals }` — labour is split by days worked on each set; days with no set → Unassigned
+
+**Set codes (CS-03 / CS-04)**
+- **GET** `{{baseUrl}}/api/set-codes?production_id=<id>` → **200** `[{ code, name, source: production | universal, category }]` — dropdown source (production sets first; a production set wins over a universal code with the same text)
+- **GET** `{{baseUrl}}/api/universal-set-codes?include_inactive=true` → **200** list
+- **POST** `{{baseUrl}}/api/universal-set-codes` `{ "code": "MGT-BEN", "name": "Ben — management" }` → **201** · **409** code exists (case/space-insensitive) · **400** missing fields
+- **PATCH** `{{baseUrl}}/api/universal-set-codes/<id>` `{ "is_active": false }` → **200** (codes are deactivated, never deleted)
+- **POST** `{{baseUrl}}/api/universal-set-codes/import` form-data `csv` (columns `code,name`) → **200** `{ created, updated, errors }`
+- **GET** `{{baseUrl}}/api/productions/sets/import/template` → CSV `set_number,set_name,shoot_week,handover_date,completion_status,notes`
+- **POST** `{{baseUrl}}/api/productions/<id>/sets/import/preview` form-data `csv` → **200** `{ rows: [{ row, valid, errors, action: create | update, … }], summary: { total_rows, create, update, invalid } }` (nothing written)
+- **POST** `{{baseUrl}}/api/productions/<id>/sets/import` form-data `csv` → **200** `{ created, updated, errors }` — matching set numbers are updated, new ones added, nothing deleted; dates `YYYY-MM-DD` or `DD/MM/YYYY`
+- **POST/PUT** `/api/productions/<id>/sets…` → **409** when the set number already exists on the production (trimmed, case-insensitive). **DELETE** a set → **400** while POs **or timesheet days** use it
+- **PUT** `/api/timesheets/<id>/entries` and **POST/PUT** `/api/purchase-orders…` → unchanged, plus an optional `warnings: [{ set_code, message }]` when a set code isn't in the production's list (the value is still saved)
+
+**Commercial rate (CS-08)**
+- **PATCH** `{{baseUrl}}/api/settings/commercial_rate_uplift_pct` `{ "value": 10 }` → **200** (number 0–100; audited) · **400** otherwise
+- **PUT** `{{baseUrl}}/api/productions/<id>` `{ "rate_card_type": "commercial" }` → **200** (`standard` | `commercial`; audited) · **400** other values. `POST /api/productions` accepts `rate_card_type` too (default `standard`)
+- **POST** `{{baseUrl}}/api/productions/<id>/recalculate-timesheets` → **200** `{ recalculated, changed, skipped: [{ timesheet_id, name, week_ending_date, reason }] }` — re-prices unfinalised timesheets with the current rate card. Finalised timesheets are never touched; **no emails are sent**; a timesheet whose stored total can't be reproduced from its daily entries (e.g. CSV-imported allowances) is skipped and listed. **400** archived production
+- On a commercial production every rate-card day and OT rate is × (1 + uplift%), rounded to the penny per rate; Sunday = uplifted day × 2; meals, mileage, travel, per diem and ad hoc are not uplifted; a manual rate override is used as entered. Timesheets store the multiplier used (`rate_multiplier`); `GET /api/timesheets/<id>` also returns `effective_rate_multiplier`
+
+---
+
+## FEEDBACK ROUND — 24 Nov 2026 (FB-01 … FB-08)
+
+**Cost report — invoices + ex VAT (FB-01)**
+- **GET** `{{baseUrl}}/api/cost-reports/<id>` (and `/type1`, `/type2`, `?as_at_date=YYYY-MM-DD`) → `metrics` are **ex VAT** (`vat_basis: "ex_vat"`): supplier = PO net, labour = timesheet total before VAT, + hire. New: `metrics.budget`, `budget_remaining` (On a Price), `invoiced_xero`, `invoiced_manual`; `profit_percentage_of_turnover` is `null` when nothing is invoiced.
+- `invoices_to_production` / `invoiced_to_production` = allocated Xero invoices (authorised/paid; `source: "xero"`, `amount` = Xero sub-total ex VAT, plus `vat`, `gross`, `xero_status`) **plus** manual rows (`source: "manual"`). A manual row with the same invoice number as a counted Xero invoice has `duplicate_of_xero: true, counted: false` and is not in the total. As-at filters invoices by date too.
+- `labour_weekly[].total` is ex VAT (`total_vat`, `total_inc_vat` alongside; crew rows carry `net_total`, `vat`, `grand_total`).
+- **POST** `/api/cost-reports/<id>/invoices` unchanged — enter the amount **ex VAT**.
+
+**Production budget (FB-02)**
+- **PUT** `{{baseUrl}}/api/productions/<id>` `{ "agreed_price": 75000 }` → **200** (also `"75,000.50"`, `"£75,000"`; `null` or `""` clears; audited as `production_budget_changed`) · **400** negative, > 2 dp or not a number. `POST /api/productions` accepts `agreed_price` too.
+- **GET** `/api/dashboard/production-pl` → `totals.budgeted_count`; `totals.budget_revenue` / `totals.profit_loss` are `null` when no production has a budget (FB-03).
+
+**Timesheets — bulk verify + verify without invoice (FB-05 / FB-06)**
+- **POST** `{{baseUrl}}/api/timesheets/bulk-verify` `{ "timesheet_ids": ["<uuid>", …] }` (1–200) → **200** `{ message, verified_count, skipped_count, verified: [ids], skipped: [{ timesheet_id, code: NOT_FOUND | NOT_READY | INVOICE_REQUIRED, reason }] }` · **400** empty / > 200 / not ids. Same rules as single verify; never overrides a missing invoice.
+- **POST** `{{baseUrl}}/api/timesheets/<id>/verify` `{ "invoice_override_reason": "Invoice promised by email" }` → **200** `{ message: "Timesheet verified without invoice", timesheet }` for a self-employed timesheet with no invoice (reason ≥ 5 chars; stored as `invoice_override_reason/_by/_at`; audited as `timesheet_finalised_without_invoice`). Without a reason → **409** `{ error: "INVOICE_REQUIRED" }` (unchanged). Already verified → **409**.
+
+**Percentometer (FB-07)** — matches `Percentometer FINAL.xlsx`
+- **GET** `{{baseUrl}}/api/forecasting/percentometer/settings` → `{ atl_pct, default_atl_pct: 25 }`
+- **PATCH** `{{baseUrl}}/api/settings/percentometer_atl_pct` `{ "value": 25 }` → **200** (0 ≤ x < 100; audited) · **400** otherwise
+- **POST** `{{baseUrl}}/api/forecasting/percentometer/calculate` `{ "crew": [{ "grade": "Supervisor", "weekly_rate": 2365, "headcount": 1, "weeks": 6 }, { "grade": "Chargehand", "weekly_rate": 1955, "headcount": 3, "weeks": 4 }, { "grade": "Carpenter", "weekly_rate": 1655, "headcount": 10, "weeks": 8 }], "atl_pct": 25 }` → **200** `{ known_cost: 170050, atl_pct: 25, total_estimated_job_cost: 539841.27, breakdown: [{ cost_type, base_percentage, percentage, estimated_value, is_atl }], crew }` — or send `known_cost` instead of `crew`; `atl_pct` defaults to the saved setting. `/api/percentometer/calculate` uses the same maths.
+- **POST** `/api/forecasting/forecasts` accepts `percentometer_atl_pct`; `percentometer_total` now uses the same calculation (no longer a fixed ÷ 0.42).
+
+**Cost Forecasts (FB-08)**
+- **PUT** `{{baseUrl}}/api/forecasting/cost-forecasts/<id>` now also takes `rate_card_type` (`standard` | `commercial`), `travel_hourly_rate`, `per_diem_rate`, `margin_enabled`, `margin_pct`, and per crew line `ot_hours`, `ot_rate`, `travel_hours`, `per_diem_days`, `saturday_days`, `saturday_rate`, `sunday_days`, `sunday_rate`, `margin_applied` (blank rates = defaults: Saturday = day rate, Sunday = 2 × day rate, OT = rate card); non-labour lines take `margin_applied`. The server re-prices everything and returns the header **with** `crew_lines` and `non_labour_lines`. **400** for negative / non-numeric values.
+- `total_crew_cost`, `total_non_labour_cost`, `grand_total_cost` stay cost **without** margin; new `margin_total`, `grand_total_with_margin`, `rate_multiplier`. Lock freezes the multiplier; version copies every new field. New forecasts start on the production's rate card; existing ones stay standard.
+
+---
+
+## RATE CARD — editable commercial rates with version history (Nov 2026, RC-01 … RC-07)
+
+See `RATE_CARD_VERSIONING_PLAN.md`. Every rate row is now a **version** (`effective_from` → `effective_to`; current = `effective_to: null`). Rate objects also carry `commercial_daily_rate`, `commercial_overtime_rate`, `commercial_weekly_rate` (`null` = **Auto** = standard × commercial uplift %; a value = **Set**, used as entered on commercial productions), `created_by`, `change_note`.
+
+- **PATCH** `{{baseUrl}}/api/crew-rates/<id>` (MD · Accountant · Coordinator; **guest → 403**)
+  Body: any of `daily_rate`, `overtime_rate`, `weekly_rate`, `commercial_daily_rate`, `commercial_overtime_rate`, `commercial_weekly_rate` (0 – 100,000, max 2 dp; `null`/`""` clears — commercial back to Auto) and optional `change_note` (≤ 500).
+  → **200** the **current version**. A change closes the current version yesterday (UK) and creates a new one from today (**new `id`**; audit `rate_version_created`). A second change on the same day corrects today's version (same `id`; audit `rate_corrected`). Same values → **200**, nothing written.
+  → **400** invalid value / nothing to change · **404** unknown id · **409** `{ error, current_id }` when the id is an old version (or a simultaneous change won).
+- **GET** `{{baseUrl}}/api/crew-rates/<id>/versions` (all roles) → every version of that grade, newest first, with `created_by_name`.
+- **GET** `/api/crew-rates?current=true` → one row per grade (the current version). `/api/crew-rates/history` → superseded versions grouped by rate year.
+- **POST** `/api/crew-rates/preview` → also `blocked: [{ trade, rank, current_from }]` (effective date not after the current version) and `commercial_overrides_not_carried: [{ trade, rank, … }]`.
+- **POST** `/api/crew-rates/import` → **400** with `blocked` when the date is not after the current version (re-importing the same `rate_year` + `effective_from` updates that version). New-year versions start with commercial rates on Auto; the response lists `commercial_overrides_not_carried`.
+- **Sunday rate:** rate objects also carry `sunday_rate` (null = Auto: 2 × day rate) and `commercial_sunday_rate` (null = Auto: Set Sunday rate + uplift %, else 2 × the commercial day rate). Both can be sent to the PATCH above and are versioned the same way. Timesheet reads include `sunday_rate` (null = 2 × `daily_rate`) and `applied_sunday_rate`; a manual Rate Override still pays Sunday at 2 × the override.
+- Timesheets now carry `applied_daily_rate` / `applied_overtime_rate` (the rates they were priced with). Finalised timesheets show these, so later rate changes never alter an old record; drafts re-price on save with the version in force for their week ending.
 
 ---
 

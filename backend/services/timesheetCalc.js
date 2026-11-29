@@ -67,12 +67,13 @@ const VERSION_ORDER_SQL = (weekEndingExpr) =>
 const resolveRates = async (client, { trade, rank, weekEndingDate, rateOverride = null, multiplier = 1, commercial = false }) => {
   if (rateOverride != null && rateOverride !== '') {
     const dailyRate = parseFloat(rateOverride);
-    return { dailyRate, otRate: deriveOtRate(dailyRate), multiplier: 1, source: 'override' };
+    return { dailyRate, otRate: deriveOtRate(dailyRate), sundayRate: null, multiplier: 1, source: 'override' };
   }
   const weekEnding = String(weekEndingDate).split('T')[0];
   const rateYear = getRateYear(weekEnding);
   let { rows: [rateRow] } = await client.query(
-    `SELECT daily_rate, overtime_rate, commercial_daily_rate, commercial_overtime_rate FROM bectu_rates
+    `SELECT daily_rate, overtime_rate, sunday_rate, commercial_daily_rate, commercial_overtime_rate, commercial_sunday_rate
+     FROM bectu_rates
      WHERE ((trade = $1 AND rank = $2)
         OR (trade = 'Non-BECTU' AND (rank = $1 OR rank = $2)))
        AND rate_year = $3
@@ -81,7 +82,8 @@ const resolveRates = async (client, { trade, rank, weekEndingDate, rateOverride 
   );
   if (!rateRow) {
     ({ rows: [rateRow] } = await client.query(
-      `SELECT daily_rate, overtime_rate, commercial_daily_rate, commercial_overtime_rate FROM bectu_rates
+      `SELECT daily_rate, overtime_rate, sunday_rate, commercial_daily_rate, commercial_overtime_rate, commercial_sunday_rate
+       FROM bectu_rates
        WHERE (trade = $1 AND rank = $2)
           OR (trade = 'Non-BECTU' AND (rank = $1 OR rank = $2))
        ORDER BY ${VERSION_ORDER_SQL('$3::date')} LIMIT 1`,
@@ -94,16 +96,33 @@ const resolveRates = async (client, { trade, rank, weekEndingDate, rateOverride 
   if (!baseOt && baseDaily > 0) baseOt = deriveOtRate(baseDaily);
 
   const m = Number(multiplier) > 0 ? Number(multiplier) : 1;
+  // Sunday: a Set rate, or null = Auto (2 × the day rate, applied in computeTotals exactly as before)
+  const baseSunday = num2(rateRow?.sunday_rate);
   if (commercial) {
+    const setSunday = num2(rateRow?.commercial_sunday_rate);
     return {
       dailyRate: commercialRate(baseDaily, rateRow?.commercial_daily_rate, m),
       otRate:    commercialRate(baseOt,    rateRow?.commercial_overtime_rate, m),
+      sundayRate: setSunday != null ? setSunday : (baseSunday != null ? applyMultiplier(baseSunday, m) : null),
       multiplier: m, source: 'rate_card',
     };
   }
-  if (m === 1) return { dailyRate: baseDaily, otRate: baseOt, multiplier: 1, source: 'rate_card' };
-  return { dailyRate: applyMultiplier(baseDaily, m), otRate: applyMultiplier(baseOt, m), multiplier: m, source: 'rate_card' };
+  if (m === 1) return { dailyRate: baseDaily, otRate: baseOt, sundayRate: baseSunday, multiplier: 1, source: 'rate_card' };
+  return {
+    dailyRate: applyMultiplier(baseDaily, m), otRate: applyMultiplier(baseOt, m),
+    sundayRate: baseSunday != null ? applyMultiplier(baseSunday, m) : null, multiplier: m, source: 'rate_card',
+  };
 };
+
+/** A stored rate as a number, or null when unset. */
+function num2(v) {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? round2(n) : null;
+}
+
+/** The Sunday day rate actually paid: the Set/derived Sunday rate, else 2 × the day rate (the long-standing rule). */
+const sundayRateOf = ({ dailyRate, sundayRate }) => (sundayRate != null ? Number(sundayRate) : dailyRate * 2.0);
 
 /** Normalise raw entry input exactly as saveEntries always has. */
 const normaliseEntries = (timesheetId, entries) => entries.map(e => ({
@@ -130,7 +149,7 @@ const normaliseEntries = (timesheetId, entries) => entries.map(e => ({
  * Weekly totals from normalised entries (see normaliseEntries) and resolved rates. Pure function.
  * crew: { employment_status, vat_registration_number }
  */
-const computeTotals = (rows, { dailyRate, otRate }, crew) => {
+const computeTotals = (rows, { dailyRate, otRate, sundayRate = null }, crew) => {
   const worked    = rows.filter(e => e.full_day_worked);
   const sunday    = rows.find(e => e.day_of_week === 'Sunday' && e.full_day_worked);
   // Saturday has no weekend premium; paid at normal day rate. Only Sunday has premium (double time).
@@ -138,7 +157,7 @@ const computeTotals = (rows, { dailyRate, otRate }, crew) => {
 
   const weeklyRate        = dailyRate * stdDays;
   const sixthDayPayment   = 0;
-  const seventhDayPayment = sunday ? dailyRate * 2.0 : 0;
+  const seventhDayPayment = sunday ? sundayRateOf({ dailyRate, sundayRate }) : 0;
   const totalOT           = rows.reduce((s, e) => s + e.overtime_hours, 0);
   const overtimeAmount    = totalOT * otRate;
 
@@ -191,7 +210,8 @@ const priceTimesheet = async (client, timesheetId, { multiplier, commercial, rat
   // RC-02: by default the production's current card decides commercial; `rates` prices with given rates.
   const isCommercial = commercial != null ? Boolean(commercial) : (multiplier == null && isCommercialCard(ts));
   const rates = fixedRates
-    ? { dailyRate: Number(fixedRates.dailyRate), otRate: Number(fixedRates.otRate), multiplier: m, source: 'applied' }
+    ? { dailyRate: Number(fixedRates.dailyRate), otRate: Number(fixedRates.otRate),
+        sundayRate: fixedRates.sundayRate != null ? Number(fixedRates.sundayRate) : null, multiplier: m, source: 'applied' }
     : await resolveRates(client, {
       trade: ts.crew_trade,
       rank: ts.rank_override || ts.crew_rank,
@@ -217,12 +237,12 @@ const recalculateAndStore = async (client, timesheetId, { multiplier } = {}) => 
        weekly_rate = $1, sixth_day_payment = $2, seventh_day_payment = $3,
        overtime_amount = $4, meal_allowance_total = $5, mileage_and_travel = $6,
        vat = $7, gross_total = $8, grand_total = $9, rate_multiplier = $10,
-       applied_daily_rate = $12, applied_overtime_rate = $13,
+       applied_daily_rate = $12, applied_overtime_rate = $13, applied_sunday_rate = $14,
        amended_at = CASE WHEN status = 'distributed' AND grand_total IS DISTINCT FROM $9 THEN NOW() ELSE amended_at END
      WHERE id = $11 AND status <> 'finalised'
      RETURNING *`,
     [t.weekly_rate, t.sixth_day_payment, t.seventh_day_payment, t.overtime_amount, t.meal_allowance_total,
-     t.mileage_and_travel, t.vat, t.gross_total, t.grand_total, m, timesheetId, rates.dailyRate, rates.otRate]
+     t.mileage_and_travel, t.vat, t.gross_total, t.grand_total, m, timesheetId, rates.dailyRate, rates.otRate, sundayRateOf(rates)]
   );
   return { before: ts, after: updated || null, rates };
 };
@@ -236,14 +256,15 @@ const recalculateAndStore = async (client, timesheetId, { multiplier } = {}) => 
  */
 const storedTotalsReproducible = async (client, timesheetId) => {
   const { rows: [row] } = await client.query(
-    'SELECT rate_multiplier, grand_total, applied_daily_rate, applied_overtime_rate FROM timesheets WHERE id = $1', [timesheetId]
+    'SELECT rate_multiplier, grand_total, applied_daily_rate, applied_overtime_rate, applied_sunday_rate FROM timesheets WHERE id = $1', [timesheetId]
   );
   if (!row) return false;
   const stored = row.rate_multiplier != null ? parseFloat(row.rate_multiplier) : 1;
   const matches = priced => !!priced && Math.abs(priced.totals.grand_total - parseFloat(row.grand_total || 0)) < 0.005;
   if (row.applied_daily_rate != null && row.applied_overtime_rate != null) {
     const withApplied = await priceTimesheet(client, timesheetId, {
-      multiplier: stored, rates: { dailyRate: row.applied_daily_rate, otRate: row.applied_overtime_rate },
+      multiplier: stored,
+      rates: { dailyRate: row.applied_daily_rate, otRate: row.applied_overtime_rate, sundayRate: row.applied_sunday_rate },
     });
     if (matches(withApplied)) return true;
   }
@@ -336,12 +357,20 @@ const displayOvertimeRateSql = (t = 't', cm = 'cm', p = 'p') =>
     rateLookupSql(withCommercial('br.commercial_overtime_rate',
       'COALESCE(NULLIF(br.overtime_rate, 0), ROUND(br.daily_rate * 1.5 / 9.5, 2))', t, p), t, cm), t);
 
+/**
+ * SQL expression for the displayed Sunday day rate (alias it AS sunday_rate). NULL = Auto: the UI shows
+ * 2 × the displayed day rate, which is what pricing uses. Finalised rows show the rate they were priced with.
+ */
+const displaySundayRateSql = (t = 't', cm = 'cm', p = 'p') =>
+  withSnapshot('applied_sunday_rate',
+    rateLookupSql(withCommercial('br.commercial_sunday_rate', 'br.sunday_rate', t, p), t, cm), t);
+
 /** SQL for the multiplier itself (alias AS effective_rate_multiplier) — lets the UI show a Commercial badge. */
 const displayRateMultiplierSql = (t = 't', p = 'p') => effectiveMultiplierSql(t, p);
 
 module.exports = {
   MEAL_RATES, round2, getRateYear, deriveOtRate, applyMultiplier, commercialRate, VERSION_ORDER_SQL,
   resolveRates, normaliseEntries, computeTotals, priceTimesheet, recalculateAndStore, storedTotalsReproducible,
-  displayDailyRateSql, displayOvertimeRateSql, displayRateMultiplierSql,
+  displayDailyRateSql, displayOvertimeRateSql, displaySundayRateSql, displayRateMultiplierSql, sundayRateOf,
   DEFAULT_COMMERCIAL_UPLIFT_PCT, PRODUCTION_RATE_CARD_COLUMNS, parseUpliftPct, rateMultiplierFor, isCommercialCard,
 };

@@ -145,7 +145,7 @@ function ImportModal({ onClose, onImported }: ImportModalProps) {
             )}
             {!!preview.commercial_overrides_not_carried?.length && (
               <div className="text-xs text-amber-800 bg-amber-50 rounded-lg px-3 py-2">
-                <p className="font-semibold">{preview.commercial_overrides_not_carried.length} Set commercial rate(s) will not carry into {preview.rate_year} — they start on Auto (+uplift %).</p>
+                <p className="font-semibold">{preview.commercial_overrides_not_carried.length} grade(s) have Set commercial or Sunday rates that will not carry into {preview.rate_year} — they start on Auto.</p>
                 <p className="mt-0.5">{preview.commercial_overrides_not_carried.slice(0, 4).map(o => `${o.trade} · ${o.rank}`).join('; ')}{preview.commercial_overrides_not_carried.length > 4 ? '…' : ''}. Set them again in the Commercial view after importing if they still apply.</p>
               </div>
             )}
@@ -203,11 +203,12 @@ function ImportModal({ onClose, onImported }: ImportModalProps) {
 
 // ─── RC: rate fields, dates and the two dialogs ─────────────────────────────
 
-type BaseField = 'daily_rate' | 'overtime_rate' | 'weekly_rate';
-type RateField = BaseField | 'commercial_daily_rate' | 'commercial_overtime_rate' | 'commercial_weekly_rate';
+type BaseField = 'daily_rate' | 'overtime_rate' | 'weekly_rate' | 'sunday_rate';
+type RateField = BaseField | 'commercial_daily_rate' | 'commercial_overtime_rate' | 'commercial_weekly_rate' | 'commercial_sunday_rate';
 const FIELD_LABEL: Record<RateField, string> = {
-  daily_rate: 'Day rate', overtime_rate: 'OT / hr', weekly_rate: 'Weekly',
+  daily_rate: 'Day rate', overtime_rate: 'OT / hr', weekly_rate: 'Weekly', sunday_rate: 'Sunday',
   commercial_daily_rate: 'Commercial day rate', commercial_overtime_rate: 'Commercial OT / hr', commercial_weekly_rate: 'Commercial weekly',
+  commercial_sunday_rate: 'Commercial Sunday',
 };
 const commercialField = (f: BaseField) => `commercial_${f}` as RateField;
 const num = (v: string | number | null | undefined) => {
@@ -222,6 +223,28 @@ const upliftOf = (v: string | number | null | undefined, pct: number) => {
   const pence = Math.round(n * 100) * (1 + pct / 100);
   return Math.round(Number(pence.toPrecision(12))) / 100;
 };
+/** Fields that fall back to an Auto value when left blank (every commercial rate, and Sunday). */
+const hasAuto = (f: RateField) => f.startsWith('commercial_') || f === 'sunday_rate';
+/**
+ * The Auto value of a blank rate — the same rules pricing uses:
+ *   Sunday = 2 × day rate · commercial = standard + uplift % ·
+ *   commercial Sunday = Sunday + uplift % when Sunday is Set, else 2 × the commercial day rate.
+ */
+const autoRate = (r: CrewRate, f: RateField, pct: number): number | null => {
+  if (f === 'sunday_rate') { const d = num(r.daily_rate); return d == null ? null : Math.round(d * 200) / 100; }
+  if (f === 'commercial_sunday_rate') {
+    if (num(r.sunday_rate) != null) return upliftOf(r.sunday_rate, pct);
+    const cd = num(r.commercial_daily_rate) ?? upliftOf(r.daily_rate, pct);
+    return cd == null ? null : Math.round(cd * 200) / 100;
+  }
+  if (f.startsWith('commercial_')) return upliftOf(r[f.replace('commercial_', '') as BaseField], pct);
+  return null;
+};
+const autoTitle = (f: RateField, pct: number) => (
+  f === 'sunday_rate' ? '2 × day rate'
+    : f === 'commercial_sunday_rate' ? `Sunday +${pct}%, or 2 × commercial day rate`
+      : `Standard rate +${pct}%`
+);
 /** Today's date in the UK as YYYY-MM-DD — the date a change takes effect from (matches the server). */
 const ukToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const fmtDate = (d: string | null | undefined) => {
@@ -241,8 +264,8 @@ function ConfirmChangeModal({ pending, upliftPct, saving, error, onCancel, onCon
   const correctsToday = (pending.rate.effective_from ?? '').slice(0, 10) >= today;
   const show = (field: RateField, v: string | null) => {
     if (v != null) return fmt(v);
-    if (field.startsWith('commercial_')) {
-      const auto = upliftOf(pending.rate[field.replace('commercial_', '') as BaseField], upliftPct);
+    if (hasAuto(field)) {
+      const auto = autoRate(pending.rate, field, upliftPct);
       return `Auto${auto != null ? ` (${fmt(auto)})` : ''}`;
     }
     return '—';
@@ -338,16 +361,18 @@ function VersionHistoryModal({ rate, onClose }: { rate: CrewRate; onClose: () =>
             <div className="py-8 text-center"><Loader2 size={18} className="animate-spin text-slate-400 mx-auto" /></div>
           ) : (
             <div className="overflow-x-auto max-h-[60vh] overflow-y-auto border border-slate-200 rounded-lg">
-              <table className="w-full text-xs min-w-[820px]">
+              <table className="w-full text-xs min-w-[960px]">
                 <thead className="bg-slate-50 sticky top-0"><tr className="text-left">
                   <th className="px-3 py-2 font-semibold text-slate-500">From</th>
                   <th className="px-3 py-2 font-semibold text-slate-500">To</th>
                   <th className="px-3 py-2 font-semibold text-slate-500 text-right">Daily</th>
                   <th className="px-3 py-2 font-semibold text-slate-500 text-right">OT / hr</th>
                   <th className="px-3 py-2 font-semibold text-slate-500 text-right">Weekly</th>
+                  <th className="px-3 py-2 font-semibold text-slate-500 text-right">Sunday</th>
                   <th className="px-3 py-2 font-semibold text-slate-500 text-right">Comm. daily</th>
                   <th className="px-3 py-2 font-semibold text-slate-500 text-right">Comm. OT</th>
                   <th className="px-3 py-2 font-semibold text-slate-500 text-right">Comm. weekly</th>
+                  <th className="px-3 py-2 font-semibold text-slate-500 text-right">Comm. Sunday</th>
                   <th className="px-3 py-2 font-semibold text-slate-500">Changed by</th>
                   <th className="px-3 py-2 font-semibold text-slate-500">Note</th>
                 </tr></thead>
@@ -362,9 +387,11 @@ function VersionHistoryModal({ rate, onClose }: { rate: CrewRate; onClose: () =>
                       <td className="px-3 py-2 text-right">{cell(v.daily_rate)}</td>
                       <td className="px-3 py-2 text-right">{cell(v.overtime_rate)}</td>
                       <td className="px-3 py-2 text-right">{cell(v.weekly_rate)}</td>
+                      <td className="px-3 py-2 text-right">{cell(v.sunday_rate, true)}</td>
                       <td className="px-3 py-2 text-right">{cell(v.commercial_daily_rate, true)}</td>
                       <td className="px-3 py-2 text-right">{cell(v.commercial_overtime_rate, true)}</td>
                       <td className="px-3 py-2 text-right">{cell(v.commercial_weekly_rate, true)}</td>
+                      <td className="px-3 py-2 text-right">{cell(v.commercial_sunday_rate, true)}</td>
                       <td className="px-3 py-2 text-slate-600 whitespace-nowrap">{v.created_by_name || (v.rate_year ? `${v.rate_year} card` : '—')}</td>
                       <td className="px-3 py-2 text-slate-600">{v.change_note || '—'}</td>
                     </tr>
@@ -392,7 +419,7 @@ export default function RateCardPage() {
 
   // Inline edit state (both tables). In the Commercial view the inputs edit the commercial_* fields.
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editValues, setEditValues] = useState<Record<BaseField, string>>({ daily_rate: '', overtime_rate: '', weekly_rate: '' });
+  const [editValues, setEditValues] = useState<Record<BaseField, string>>({ daily_rate: '', overtime_rate: '', weekly_rate: '', sunday_rate: '' });
   const [editError, setEditError] = useState('');
   const [pending, setPending] = useState<PendingChange | null>(null);
   const [saving, setSaving] = useState(false);
@@ -420,12 +447,13 @@ export default function RateCardPage() {
     }).catch(() => {});
   }, []);
   /** What a cell shows in the current view, and whether a commercial value is Set or Auto. */
+  const fieldIn = (f: BaseField): RateField => (view === 'commercial' ? commercialField(f) : f);
   const cellOf = (r: CrewRate, f: BaseField): { text: string; set: boolean | null } => {
-    if (view === 'standard') return { text: fmt(r[f]), set: null };
-    const own = r[commercialField(f) as 'commercial_daily_rate'];
-    if (own != null) return { text: fmt(own), set: true };
-    const auto = upliftOf(r[f], upliftPct);
-    return { text: fmt(auto), set: auto == null ? null : false };
+    const field = fieldIn(f);
+    const own = r[field];
+    if (own != null) return { text: fmt(own), set: hasAuto(field) ? true : null };
+    const auto = autoRate(r, field, upliftPct);
+    return { text: fmt(auto), set: hasAuto(field) && auto != null ? false : null };
   };
   const saveUplift = async () => {
     const v = Number(upliftDraft);
@@ -473,13 +501,14 @@ export default function RateCardPage() {
     const n = num(v);
     return n == null ? '' : n.toFixed(2);
   };
-  const fieldsOf = (r: CrewRate): BaseField[] => (r.trade === 'Non-BECTU' ? ['daily_rate', 'overtime_rate'] : ['daily_rate', 'overtime_rate', 'weekly_rate']);
+  const fieldsOf = (r: CrewRate): BaseField[] => (r.trade === 'Non-BECTU'
+    ? ['daily_rate', 'overtime_rate', 'sunday_rate'] : ['daily_rate', 'overtime_rate', 'weekly_rate', 'sunday_rate']);
 
   const startEdit = (rate: CrewRate) => {
     setEditingId(rate.id);
     setEditError('');
-    const pick = (f: BaseField) => toVal(view === 'commercial' ? rate[commercialField(f) as 'commercial_daily_rate'] : rate[f]);
-    setEditValues({ daily_rate: pick('daily_rate'), overtime_rate: pick('overtime_rate'), weekly_rate: pick('weekly_rate') });
+    const pick = (f: BaseField) => toVal(rate[fieldIn(f)]);
+    setEditValues({ daily_rate: pick('daily_rate'), overtime_rate: pick('overtime_rate'), weekly_rate: pick('weekly_rate'), sunday_rate: pick('sunday_rate') });
   };
 
   /** ✓ on a row: work out what changed and ask for confirmation (nothing is saved yet). */
@@ -489,11 +518,11 @@ export default function RateCardPage() {
       const raw = editValues[f].trim();
       const next = raw === '' ? null : Number(raw);
       if (next != null && (!Number.isFinite(next) || next < 0 || next > 100000 || Math.abs(next * 100 - Math.round(next * 100)) > 1e-6)) {
-        setEditError(`${FIELD_LABEL[f]} must be a number from 0 to 100,000 with up to 2 decimal places`);
+        setEditError(`${FIELD_LABEL[fieldIn(f)]} must be a number from 0 to 100,000 with up to 2 decimal places`);
         return;
       }
-      const field = view === 'commercial' ? commercialField(f) : f;
-      const current = num(rate[field as 'daily_rate']);
+      const field = fieldIn(f);
+      const current = num(rate[field]);
       const same = current == null || next == null ? current == null && next == null : Math.abs(current - next) < 0.005;
       if (!same) changes.push({ field, from: current == null ? null : current.toFixed(2), to: next == null ? null : next.toFixed(2) });
     }
@@ -531,15 +560,16 @@ export default function RateCardPage() {
   /** One rate cell: an input while editing, otherwise the value (+ Auto / Set in the Commercial view). */
   const renderCell = (r: CrewRate, f: BaseField, valueClass: string) => {
     if (editingId === r.id) {
-      const auto = view === 'commercial' ? upliftOf(r[f], upliftPct) : null;
+      const field = fieldIn(f);
+      const auto = autoRate(r, field, upliftPct);
       return (
         <input
-          type="number" step="0.01" min="0" aria-label={FIELD_LABEL[view === 'commercial' ? commercialField(f) : f]}
+          type="number" step="0.01" min="0" aria-label={FIELD_LABEL[field]}
           value={editValues[f]}
-          placeholder={view === 'commercial' ? (auto != null ? `Auto ${auto.toFixed(2)}` : 'Auto') : '—'}
+          placeholder={hasAuto(field) ? (auto != null ? `Auto ${auto.toFixed(2)}` : 'Auto') : '—'}
           onChange={e => setEditValues(v => ({ ...v, [f]: e.target.value }))}
           onKeyDown={e => { if (e.key === 'Enter') reviewEdit(r); if (e.key === 'Escape') setEditingId(null); }}
-          className={`${view === 'commercial' ? 'w-28' : 'w-24'} border border-blue-300 rounded-lg px-2 py-1 text-sm text-right focus:outline-none focus:ring-1 focus:ring-blue-400`}
+          className={`${hasAuto(field) ? 'w-28' : 'w-24'} border border-blue-300 rounded-lg px-2 py-1 text-sm text-right focus:outline-none focus:ring-1 focus:ring-blue-400`}
         />
       );
     }
@@ -552,7 +582,7 @@ export default function RateCardPage() {
             title={`Set${r.created_by_name ? ` by ${r.created_by_name}` : ''}${r.effective_from ? ` from ${fmtDate(r.effective_from)}` : ''}`}>Set</span>
         )}
         {c.set === false && (
-          <span className="text-[10px] bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded-full font-medium" title={`Standard rate +${upliftPct}%`}>Auto</span>
+          <span className="text-[10px] bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded-full font-medium" title={autoTitle(fieldIn(f), upliftPct)}>Auto</span>
         )}
       </span>
     );
@@ -648,7 +678,7 @@ export default function RateCardPage() {
               </div>
               {view === 'commercial' && (
                 <span className="text-xs text-slate-500">
-                  <span className="font-medium text-slate-600">Auto</span> = standard +{upliftPct}%. <span className="font-medium text-purple-700">Set</span> values are used as entered — leave a box blank for Auto.
+                  <span className="font-medium text-slate-600">Auto</span> = standard +{upliftPct}% (Sunday: 2 × day rate if no Sunday rate is set). <span className="font-medium text-purple-700">Set</span> values are used as entered — leave a box blank for Auto.
                 </span>
               )}
             </div>
@@ -741,21 +771,23 @@ export default function RateCardPage() {
                 <th className="px-5 py-2.5 text-xs font-semibold text-slate-500">Role</th>
                 <th className="px-4 py-2.5 text-xs font-semibold text-slate-500 text-right">Daily Rate</th>
                 <th className="px-4 py-2.5 text-xs font-semibold text-slate-500 text-right">OT Rate / hr</th>
+                <th className="px-4 py-2.5 text-xs font-semibold text-slate-500 text-right">Sunday Rate</th>
                 <th className="px-4 py-2.5 text-xs font-semibold text-slate-500 w-20"></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {loading ? Array.from({ length: 4 }).map((_, i) => (
-                <tr key={i}>{Array.from({ length: 4 }).map((_, j) => (
+                <tr key={i}>{Array.from({ length: 5 }).map((_, j) => (
                   <td key={j} className="px-4 py-3"><div className="h-4 bg-slate-100 rounded animate-pulse" /></td>
                 ))}</tr>
               )) : nonBectuRates.length === 0 ? (
-                <tr><td colSpan={4} className="px-5 py-6 text-center text-slate-400 text-xs">No non-BECTU rates found.</td></tr>
+                <tr><td colSpan={5} className="px-5 py-6 text-center text-slate-400 text-xs">No non-BECTU rates found.</td></tr>
               ) : nonBectuRates.map(r => (
                 <tr key={r.id} className="hover:bg-slate-50/50">
                   <td className="px-5 py-3 font-medium text-slate-800">{r.rank}</td>
                   <td className="px-4 py-3 text-right">{renderCell(r, 'daily_rate', 'text-slate-800 font-medium')}</td>
                   <td className="px-4 py-3 text-right">{renderCell(r, 'overtime_rate', 'text-slate-600')}</td>
+                  <td className="px-4 py-3 text-right">{renderCell(r, 'sunday_rate', 'text-slate-600')}</td>
                   <td className="px-4 py-3">{renderActions(r)}</td>
                 </tr>
               ))}
@@ -779,7 +811,7 @@ export default function RateCardPage() {
             </span>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-sm min-w-[620px]">
+            <table className="w-full text-sm min-w-[720px]">
               <thead>
                 <tr className="bg-slate-50 text-left">
                   <th className="px-5 py-2.5 text-xs font-semibold text-slate-500">Trade</th>
@@ -787,12 +819,13 @@ export default function RateCardPage() {
                   <th className="px-4 py-2.5 text-xs font-semibold text-slate-500 text-right">Daily (£)</th>
                   <th className="px-4 py-2.5 text-xs font-semibold text-slate-500 text-right">OT / hr (£)</th>
                   <th className="px-4 py-2.5 text-xs font-semibold text-slate-500 text-right">Weekly (£)</th>
+                  <th className="px-4 py-2.5 text-xs font-semibold text-slate-500 text-right">Sunday (£)</th>
                   <th className="px-4 py-2.5 text-xs font-semibold text-slate-500 w-20"></th>
                 </tr>
               </thead>
               <tbody>
                 {loading ? Array.from({ length: 8 }).map((_, i) => (
-                  <tr key={i} className="border-t border-slate-100">{Array.from({ length: 6 }).map((_, j) => (
+                  <tr key={i} className="border-t border-slate-100">{Array.from({ length: 7 }).map((_, j) => (
                     <td key={j} className="px-4 py-3"><div className="h-4 bg-slate-100 rounded animate-pulse" /></td>
                   ))}</tr>
                 )) : bectuTrades.map(([trade, tradeRates]) => (
@@ -807,6 +840,7 @@ export default function RateCardPage() {
                       <td className="px-4 py-2.5 text-right">{renderCell(r, 'daily_rate', 'text-slate-800 font-medium')}</td>
                       <td className="px-4 py-2.5 text-right">{renderCell(r, 'overtime_rate', 'text-slate-600')}</td>
                       <td className="px-4 py-2.5 text-right text-xs">{renderCell(r, 'weekly_rate', 'text-slate-500')}</td>
+                      <td className="px-4 py-2.5 text-right">{renderCell(r, 'sunday_rate', 'text-slate-600')}</td>
                       <td className="px-4 py-2.5">{renderActions(r)}</td>
                     </tr>
                   ))
