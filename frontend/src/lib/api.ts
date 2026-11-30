@@ -534,6 +534,28 @@ export const timesheetsApi = {
   },
   deleteWeeklyDocument: (id: string) =>
     request<{ success: boolean; message: string }>(`/api/timesheets/weekly-documents/${id}`, { method: 'DELETE' }),
+  /** Monthly PAYE report — finalised timesheets whose week ends in `month` (YYYY-MM) */
+  payeReport: (params: { month: string; production_id?: string }) => {
+    const qs = '?' + new URLSearchParams(Object.entries(params).filter(([, v]) => v) as [string, string][]).toString();
+    return request<PayeReport>(`/api/timesheets/paye-report${qs}`, { cache: 'no-store' });
+  },
+};
+
+export type PayeReportRow = {
+  crew_member_id: string;
+  crew_number: string | null;
+  name: string;
+  timesheet_count: number;
+  gross_pay: number;
+  amount_deducted: number;
+  actually_paid: number;
+};
+
+export type PayeReport = {
+  month: string;
+  production_id: string | null;
+  crew: PayeReportRow[];
+  totals: { gross_pay: number; amount_deducted: number; actually_paid: number };
 };
 
 export type BulkVerifyResult = {

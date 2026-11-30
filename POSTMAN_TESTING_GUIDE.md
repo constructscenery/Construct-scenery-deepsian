@@ -1307,6 +1307,28 @@ if (r.id) pm.environment.set("timesheetId", r.id);
 
 ---
 
+### 5.11 — Monthly PAYE Report (Nov 2026)
+
+**GET** `{{baseUrl}}/api/timesheets/paye-report?month=2026-11` (optional `&production_id={{productionId}}`) — all roles (guest read-only)
+
+One row per PAYE crew member, covering **finalised** timesheets whose week ending falls in the month. A timesheet paid through a **processed** pay run uses that pay run's stored figures. Any other timesheet uses the pay-run rule: deducted = round(gross × PAYE rate, 2) and paid = gross − deducted. Self-employed crew are not listed.
+
+**Expected — 200:**
+```json
+{
+  "month": "2026-11",
+  "production_id": null,
+  "crew": [
+    { "crew_member_id": "…", "crew_number": "C1", "name": "Tabitha Elliot", "timesheet_count": 2,
+      "gross_pay": 1250.00, "amount_deducted": 250.00, "actually_paid": 1000.00 }
+  ],
+  "totals": { "gross_pay": 1250.00, "amount_deducted": 250.00, "actually_paid": 1000.00 }
+}
+```
+**400** if `month` is missing or not `YYYY-MM`, or if `production_id` is not a UUID. The Timesheets page has a **PAYE Report** button (month and production pickers, Download CSV).
+
+---
+
 ## ═══════════════════════════════════════════════
 ## PHASE 6: PAY RUNS (Module 3 — Part B)
 ### Accountant only
@@ -1467,6 +1489,8 @@ if (r.pay_run && r.pay_run.id) pm.environment.set("payRunId", r.pay_run.id);
 ### 7.3 — View Cost Report (Type 1)
 
 **GET** `{{baseUrl}}/api/cost-reports/{{productionId}}`
+
+> **Nov 2026:** On a Price productions show labour **before the pay run is processed**. This applies to this endpoint, `/type1`, the PDF and the labour CSV. Timesheets not yet booked by a processed pay run count at their timesheet total ex VAT, which is the same rule as the dashboard P&L. `metrics.total_labour_costs`, `labour_weekly`, total costs and profit include them. A booked timesheet counts once, through its entry; re-opening a pay run moves the timesheet back to the live figure. Cost Plus reports, the final cost report PDF and `/entries` still show booked labour only.
 
 **Expected:**
 ```json
@@ -2102,7 +2126,7 @@ Tokens are stored AES-256-GCM encrypted (`ENCRYPTION_KEY`). The state parameter 
 
 ## DASHBOARD & PRODUCTION REPORTING (Nov 2026 — CS-01 … CS-08)
 
-All money here is **live and ex VAT**: draft timesheets count as soon as they are saved; POs count once Issued (Issued, Invoice Received, Pending Approval, Approved — not Draft, Submitted or Voided); plant & hire is included in materials. The Cost Report shows booked figures only (approved POs, processed pay runs) and, since the 24-Nov feedback round, is ex VAT too — see below. Management costs = labour days and POs on a universal *management* set code; they are reported separately and kept out of Profit / Loss.
+All money here is **live and ex VAT**: draft timesheets count as soon as they are saved; POs count once Issued (Issued, Invoice Received, Pending Approval, Approved — not Draft, Submitted or Voided); plant & hire is included in materials. The Cost Report shows booked supplier figures (approved POs); its labour is live for On a Price productions (Nov 2026) and booked only (processed pay runs) for Cost Plus and, since the 24-Nov feedback round, is ex VAT too — see below. Management costs = labour days and POs on a universal *management* set code; they are reported separately and kept out of Profit / Loss.
 
 **Dashboard (CS-01)**
 - **GET** `{{baseUrl}}/api/dashboard/production-pl` → **200** `{ generated_at, vat_basis: "ex_vat", productions: [{ production_id, production_name, contract_type, budget_revenue, invoiced_to_date, labour_charged, labour_booked, labour_unbooked, draft_timesheets, materials_charged, materials_po, materials_po_approved, materials_hire, management_costs, profit_loss, profit_pct }], totals }` — active productions only. `budget_revenue` = agreed price (On a Price) or Σ budget lines (Cost Plus); `null` when no budget (then `profit_loss` is `null`). `/api/dashboard/cost-summary` is unchanged.

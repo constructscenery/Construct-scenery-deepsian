@@ -88,15 +88,17 @@ const getType1Report = async (req, res) => {
       });
 
     const supplierFilters = { as_at_date, set_code, account_code, supplier_name, date_from, date_to };
-    const labourFilters   = { as_at_date };
+    // Live report: labour shows before the pay run is processed (unbooked timesheets at their total).
+    const labourFilters   = { as_at_date, include_unbooked: true };
+    const live            = { includeUnbooked: true };
 
     // FB-01: metrics and invoices honour as_at_date; invoices = Xero allocations + manual (ADR-05).
     const [supplierEntries, labourEntries, metrics, invoiced] = await Promise.all([
       CRS.getSupplierCosts(productionId, supplierFilters, db),
       CRS.getLabourCosts(productionId, labourFilters, db),
       as_at_date
-        ? CRS.getAsAtSnapshot(productionId, as_at_date, db)
-        : CRS.getSummaryMetrics(productionId, db),
+        ? CRS.getAsAtSnapshot(productionId, as_at_date, db, live)
+        : CRS.getSummaryMetrics(productionId, db, live),
       CRS.invoicedToProduction(productionId, { asAtDate: as_at_date }, db),
     ]);
     const budget = production.agreed_price == null ? null : parseFloat(production.agreed_price);
@@ -170,12 +172,15 @@ const getCostReport = async (req, res) => {
     if (!production) return res.status(404).json({ error: 'Production not found' });
 
     const filters = { as_at_date };
+    // Live report: labour shows before the pay run is processed. Cost Plus keeps booked labour only
+    // (its billing and omit flow work on booked entries).
+    const live = { includeUnbooked: production.contract_type !== 'cost_plus' };  // ContractType.COST_PLUS
     const [metrics, supplierEntries, labourEntries, invoiced] = await Promise.all([
       as_at_date
-        ? CRS.getAsAtSnapshot(productionId, as_at_date, db)
-        : CRS.getSummaryMetrics(productionId, db),
+        ? CRS.getAsAtSnapshot(productionId, as_at_date, db, live)
+        : CRS.getSummaryMetrics(productionId, db, live),
       CRS.getSupplierCosts(productionId, filters, db),
-      CRS.getLabourCosts(productionId, filters, db),
+      CRS.getLabourCosts(productionId, { ...filters, include_unbooked: live.includeUnbooked }, db),
       CRS.invoicedToProduction(productionId, { asAtDate: as_at_date }, db),  // FB-01: Xero + manual
     ]);
     // FB-02: On a Price budget = productions.agreed_price (ex VAT). Cost Plus budgets live in the Master Budget.
@@ -887,7 +892,7 @@ const exportCostReportCSV = async (req, res) => {
 
   try {
     const { rows: [production] } = await db.query(
-      'SELECT name FROM productions WHERE id = $1', [productionId]
+      'SELECT name, contract_type FROM productions WHERE id = $1', [productionId]
     );
     if (!production) return res.status(404).json({ error: 'Production not found' });
 
@@ -903,7 +908,9 @@ const exportCostReportCSV = async (req, res) => {
 
     // ── Labour CSV (same columns for both Type 1 and Type 2) ─────────────────
     if (cost_type === 'labour') {
-      const entries = await CRS.getLabourCosts(productionId, { as_at_date, trade, crew_member, date_from, date_to }, db);
+      // On a Price (live report): include labour not yet booked by a processed pay run. ContractType.COST_PLUS
+      const include_unbooked = report_type !== 'cost_plus' && production.contract_type !== 'cost_plus';
+      const entries = await CRS.getLabourCosts(productionId, { as_at_date, trade, crew_member, date_from, date_to, include_unbooked }, db);
       const header  = [
         'Employee Number', 'Name', 'Trade', 'Rank', 'Week Ending',
         'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun',
@@ -1066,12 +1073,14 @@ const exportCostReportPDF = async (req, res) => {
     );
     if (!production) return res.status(404).json({ error: 'Production not found' });
 
+    // Live report: labour shows before the pay run is processed (not for Cost Plus). ContractType.COST_PLUS
+    const live = { includeUnbooked: production.contract_type !== 'cost_plus' };
     const [supplierEntries, labourEntries, metrics] = await Promise.all([
       CRS.getSupplierCosts(productionId, { as_at_date, set_code, account_code, supplier_name, date_from, date_to }, db),
-      CRS.getLabourCosts(productionId, { as_at_date, trade, crew_member, date_from, date_to }, db),
+      CRS.getLabourCosts(productionId, { as_at_date, trade, crew_member, date_from, date_to, include_unbooked: live.includeUnbooked }, db),
       as_at_date
-        ? CRS.getAsAtSnapshot(productionId, as_at_date, db)
-        : CRS.getSummaryMetrics(productionId, db),
+        ? CRS.getAsAtSnapshot(productionId, as_at_date, db, live)
+        : CRS.getSummaryMetrics(productionId, db, live),
     ]);
 
     const filterParts = [];

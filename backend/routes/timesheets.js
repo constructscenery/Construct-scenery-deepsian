@@ -38,6 +38,7 @@ router.get('/:id/verification-pack', requireRole(...ALL_ROLES), ctrl.getTimeshee
 router.get('/:id/draft-pdf',      requireRole(...ALL_ROLES), ctrl.getDraftPdf);
 router.get('/export/csv',         exportRateLimit, ctrl.exportTimesheetsCSV);
 router.get('/export/pdf',         exportRateLimit, ctrl.exportTimesheetsPDF);
+router.get('/paye-report',        ctrl.getPayeReport);
 
 router.get('/weekly-documents',          ctrl.getWeeklyDocuments);
 router.post('/weekly-documents',         upload.single('file'), requireRole(...ALL_ROLES), ctrl.uploadWeeklyDocument);

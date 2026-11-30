@@ -12,6 +12,7 @@ import {
 import { printPdfBlob, printOutcomeMessage } from '@/lib/printPdf';
 import TimesheetImportModal from './TimesheetImportModal';
 import SendTimesheetsChecklistModal from './SendTimesheetsChecklistModal';
+import PayeReportModal from './PayeReportModal';
 import {
   timesheetsApi, productionsApi, crewApi,
   Timesheet, TimesheetStatus, Production, GatewayError, CrewMember, WeeklyTimesheetDocument,
@@ -890,6 +891,7 @@ export default function TimesheetsPage() {
   const [showHardCopiesModal, setShowHardCopiesModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
   const [showSendChecklistModal, setShowSendChecklistModal] = useState(false);
+  const [showPayeReport, setShowPayeReport] = useState(false);
   const [weeklyDocs, setWeeklyDocs] = useState<WeeklyTimesheetDocument[]>([]);
   const [weeklyDocsLoading, setWeeklyDocsLoading] = useState(false);
   const [sendingId, setSendingId]   = useState<string | null>(null);
@@ -1521,6 +1523,9 @@ export default function TimesheetsPage() {
           onUpdated={() => { loadWeeklyDocs(); }}
         />
       )}
+      {showPayeReport && (
+        <PayeReportModal productions={productions} onClose={() => setShowPayeReport(false)} />
+      )}
       {showImportModal && (
         <TimesheetImportModal
           productions={productions}
@@ -1626,6 +1631,14 @@ export default function TimesheetsPage() {
                   )}
                 </div>
               )}
+              <button
+                onClick={() => setShowPayeReport(true)}
+                className="flex items-center gap-2 text-slate-700 text-sm border border-slate-200 bg-white rounded-lg px-3 py-2 hover:bg-slate-50 shadow-sm transition-colors font-medium"
+                title="Monthly PAYE report: gross pay, actually paid and amount deducted per crew member"
+              >
+                <FileSpreadsheet size={14} className="text-blue-600" />
+                PAYE Report
+              </button>
               <button
                 onClick={() => setShowImportModal(true)}
                 className="flex items-center gap-2 text-slate-700 text-sm border border-slate-200 bg-white rounded-lg px-3 py-2 hover:bg-slate-50 shadow-sm transition-colors font-medium"

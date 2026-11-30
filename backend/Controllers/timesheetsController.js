@@ -308,6 +308,90 @@ const exportTimesheetsCSV = async (req, res) => {
 
 // ─── GET /api/timesheets/export/pdf ───────────────────────────────────────────
 // A4 portrait, branded list PDF with applied-filters summary in the header.
+// ─── GET /api/timesheets/paye-report?month=YYYY-MM[&production_id=] ──────────
+// Monthly PAYE report — one row per PAYE crew member: gross pay, amount deducted, actually paid.
+// Covers finalised timesheets whose week ends in the month (all productions unless production_id).
+// A timesheet already paid through a processed pay run uses that pay run's stored figures; any other
+// uses the pay-run rule (payRunsController): deducted = round(gross × PAYE rate, 2), paid = gross − deducted.
+const getPayeReport = async (req, res) => {
+  const { month, production_id } = req.query;
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month || ''))
+    return res.status(400).json({ error: 'month is required as YYYY-MM' });
+  if (production_id && !UUID_RE.test(production_id))
+    return res.status(400).json({ error: 'production_id must be a UUID' });
+
+  const params = [`${month}-01`];
+  let prodCond = '';
+  if (production_id) { params.push(production_id); prodCond = 'AND t.production_id = $2'; }
+
+  try {
+    const { rows } = await db.query(
+      `SELECT t.crew_member_id, t.grand_total,
+              cm.crew_number, cm.first_name, cm.last_name,
+              cm.employment_status, cm.paye_withholding_rate,
+              paid.gross_amount, paid.withholding_amount, paid.net_amount
+       FROM timesheets t
+       JOIN crew_members cm ON cm.id = t.crew_member_id
+       LEFT JOIN LATERAL (
+         SELECT pri.gross_amount, pri.withholding_amount, pri.net_amount
+         FROM pay_run_items pri
+         JOIN pay_runs pr ON pr.id = pri.pay_run_id AND pr.status = 'processed'   -- PayRunStatus.PROCESSED
+         WHERE pri.timesheet_id = t.id
+         ORDER BY pri.created_at DESC
+         LIMIT 1
+       ) paid ON TRUE
+       WHERE t.status = 'finalised'                                                 -- TimesheetStatus.FINALISED
+         AND t.week_ending_date >= $1::date
+         AND t.week_ending_date <  ($1::date + INTERVAL '1 month')
+         AND (cm.employment_status = 'paye' OR paid.withholding_amount > 0)          -- EmploymentStatus.PAYE
+         ${prodCond}`,
+      params
+    );
+
+    const r2 = n => Math.round(n * 100) / 100;
+    const byCrew = new Map();
+    for (const r of rows) {
+      let gross, deducted, paid;
+      if (r.net_amount != null) {
+        gross    = parseFloat(r.gross_amount);
+        deducted = parseFloat(r.withholding_amount);
+        paid     = parseFloat(r.net_amount);
+      } else {
+        gross    = parseFloat(r.grand_total || 0);
+        const rate = r.employment_status === 'paye' ? parseFloat(r.paye_withholding_rate || 0) / 100 : 0;
+        deducted = Math.round(gross * rate * 100) / 100;
+        paid     = r2(gross - deducted);
+      }
+      const c = byCrew.get(r.crew_member_id) || {
+        crew_member_id: r.crew_member_id,
+        crew_number:    r.crew_number,
+        name:           `${r.first_name || ''} ${r.last_name || ''}`.trim(),
+        last_name:      r.last_name || '',
+        timesheet_count: 0, gross_pay: 0, amount_deducted: 0, actually_paid: 0,
+      };
+      c.timesheet_count += 1;
+      c.gross_pay       = r2(c.gross_pay + gross);
+      c.amount_deducted = r2(c.amount_deducted + deducted);
+      c.actually_paid   = r2(c.actually_paid + paid);
+      byCrew.set(r.crew_member_id, c);
+    }
+
+    const crew = [...byCrew.values()]
+      .sort((a, b) => a.last_name.localeCompare(b.last_name) || a.name.localeCompare(b.name))
+      .map(({ last_name, ...c }) => c);
+    const totals = crew.reduce((t, c) => ({
+      gross_pay:       r2(t.gross_pay + c.gross_pay),
+      amount_deducted: r2(t.amount_deducted + c.amount_deducted),
+      actually_paid:   r2(t.actually_paid + c.actually_paid),
+    }), { gross_pay: 0, amount_deducted: 0, actually_paid: 0 });
+
+    res.json({ month, production_id: production_id || null, crew, totals });
+  } catch (err) {
+    console.error('getPayeReport:', err);
+    res.status(500).json({ error: err.message });
+  }
+};
+
 const exportTimesheetsPDF = async (req, res) => {
   try {
     const rows          = await fetchTimesheetsForExport(req.query);
@@ -2268,7 +2352,7 @@ const importCSV = async (req, res) => {
 };
 
 module.exports = {
-  getAllTimesheets, exportTimesheetsCSV, exportTimesheetsPDF,
+  getAllTimesheets, exportTimesheetsCSV, exportTimesheetsPDF, getPayeReport,
   createTimesheet, getTimesheetById,
   saveEntries, patchTimesheet,
   bulkDistribute, resendTimesheet, sendSingleTimesheet, submitTimesheet,

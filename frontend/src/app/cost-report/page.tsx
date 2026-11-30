@@ -743,7 +743,7 @@ function CostReportContent() {
               <div className="bg-white rounded-xl border border-slate-200 px-4 py-4 shadow-sm">
                 <p className="text-slate-500 text-xs font-medium leading-tight">Labour Costs</p>
                 <p className="text-slate-900 text-lg font-bold mt-1">{fmtGBP(m.total_labour_costs)}</p>
-                <p className="text-slate-400 text-xs mt-0.5">processed pay runs</p>
+                <p className="text-slate-400 text-xs mt-0.5">incl. timesheets not yet paid</p>
               </div>
               <div className="bg-white rounded-xl border border-slate-200 px-4 py-4 shadow-sm">
                 <p className="text-slate-500 text-xs font-medium leading-tight">Hire Equipment</p>

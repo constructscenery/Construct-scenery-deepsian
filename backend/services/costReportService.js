@@ -97,7 +97,81 @@ const getLabourCosts = async (productionId, filters = {}, db) => {
      ORDER  BY cre.week_ending_date DESC, cre.trade, cm.last_name, cm.first_name`,
     params
   );
+  if (!filters.include_unbooked) return rows;
+
+  const unbooked = await getUnbookedLabour(productionId, filters, db);
+  const day = d => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d || ''));
+  return [...rows, ...unbooked].sort((a, b) =>
+    day(b.week_ending_date).localeCompare(day(a.week_ending_date))
+    || String(a.trade || '').localeCompare(String(b.trade || ''))
+    || String(a.last_name || '').localeCompare(String(b.last_name || ''))
+    || String(a.first_name || '').localeCompare(String(b.first_name || '')));
+};
+
+// ─── Read: live labour not yet booked by a processed pay run ──────────────────
+// Live (On a Price) cost report: labour shows before the pay run is processed.
+// Same rule as liveCostService (dashboard P&L): a timesheet with a live labour entry counts through
+// that entry; every other timesheet (any status) counts at timesheets.gross_total, the pre-VAT pay
+// that recordWeeklyLabour books as net_amount. When a pay run is processed (or re-opened) the
+// timesheet moves between the two automatically, so nothing is counted twice.
+const UNBOOKED_TIMESHEET_SQL = `
+  t.production_id = $1
+  AND NOT EXISTS (SELECT 1 FROM cost_report_entries b
+                  WHERE b.source_id = t.id AND b.entry_type = 'labour'
+                    AND b.source_type = 'timesheet' AND b.deleted_at IS NULL)`;
+
+/** Rows shaped like labour cost_report_entries (is_booked = false). Same filters as getLabourCosts. */
+const getUnbookedLabour = async (productionId, filters = {}, db) => {
+  const conds  = [UNBOOKED_TIMESHEET_SQL];
+  const params = [productionId];
+  let i = 2;
+
+  if (filters.as_at_date)       { conds.push(`t.week_ending_date <= $${i++}`);                        params.push(filters.as_at_date); }
+  if (filters.week_ending_date) { conds.push(`t.week_ending_date = $${i++}`);                         params.push(filters.week_ending_date); }
+  if (filters.date_from)        { conds.push(`t.week_ending_date >= $${i++}`);                        params.push(filters.date_from); }
+  if (filters.date_to)          { conds.push(`t.week_ending_date <= $${i++}`);                        params.push(filters.date_to); }
+  if (filters.trade)            { conds.push(`cm.crew_trade = $${i++}`);                              params.push(filters.trade); }
+  if (filters.crew_member_id)   { conds.push(`t.crew_member_id = $${i++}`);                           params.push(filters.crew_member_id); }
+  if (filters.crew_member)      { conds.push(`(cm.first_name || ' ' || cm.last_name) ILIKE $${i++}`); params.push(`%${filters.crew_member}%`); }
+
+  const dayFlag = d => `COALESCE(BOOL_OR(te.full_day_worked AND te.day_of_week = '${d}'), false)`;
+  const { rows } = await db.query(
+    `SELECT NULL::uuid AS id, t.production_id, 'labour' AS entry_type,
+            t.id AS source_id, 'timesheet' AS source_type,
+            t.crew_member_id, cm.crew_trade AS trade, cm.crew_rank AS rank, t.week_ending_date,
+            ${dayFlag('Monday')} AS day_monday, ${dayFlag('Tuesday')} AS day_tuesday,
+            ${dayFlag('Wednesday')} AS day_wednesday, ${dayFlag('Thursday')} AS day_thursday,
+            ${dayFlag('Friday')} AS day_friday, ${dayFlag('Saturday')} AS day_saturday,
+            ${dayFlag('Sunday')} AS day_sunday,
+            (COUNT(te.id) FILTER (WHERE te.full_day_worked))::int AS total_days,
+            COALESCE(SUM(te.overtime_hours), 0)                   AS ot_hours,
+            t.applied_daily_rate AS daily_rate, t.applied_overtime_rate AS ot_rate,
+            COALESCE(t.gross_total, 0) AS net_amount, COALESCE(t.vat, 0) AS vat,
+            COALESCE(t.grand_total, 0) AS gross_amount,
+            MIN(te.set_number) AS set_code, t.week_ending_date AS date, cm.account_code,
+            t.status AS timesheet_status, false AS is_booked,
+            cm.crew_number, cm.first_name, cm.last_name,
+            UPPER(LEFT(cm.first_name, 1) || LEFT(cm.last_name, 1)) AS initials
+     FROM timesheets t
+     JOIN crew_members cm ON cm.id = t.crew_member_id
+     LEFT JOIN timesheet_entries te ON te.timesheet_id = t.id
+     WHERE ${conds.join(' AND ')}
+     GROUP BY t.id, cm.id`,
+    params
+  );
   return rows;
+};
+
+/** Total live labour not yet booked (ex VAT), optionally up to asAtDate. */
+const getUnbookedLabourTotal = async (productionId, asAtDate, db) => {
+  const params = [productionId];
+  let asAt = '';
+  if (asAtDate) { asAt = ' AND t.week_ending_date <= $2'; params.push(asAtDate); }
+  const { rows: [r] } = await db.query(
+    `SELECT COALESCE(SUM(t.gross_total), 0) AS total FROM timesheets t WHERE ${UNBOOKED_TIMESHEET_SQL}${asAt}`,
+    params
+  );
+  return parseFloat(r?.total || 0);
 };
 
 // ─── Read: hire equipment costs ──────────────────────────────────────────────
@@ -195,8 +269,9 @@ const invoicedToProduction = async (productionId, { asAtDate } = {}, db) => {
 // Supplier + labour + hire equipment totals and invoiced-to-production total.
 // FB-01 / ADR-06: every figure is EX VAT (supplier = PO net; labour = timesheet total before VAT),
 // matching the dashboard P&L and Xero sub-totals. Tables still carry net / VAT / gross per line.
-const getSummaryMetrics = async (productionId, db) => {
-  const [{ rows: [costs] }, invoiced, hireItems] = await Promise.all([
+// opts.includeUnbooked: also count live labour not yet booked by a processed pay run (On a Price live report).
+const getSummaryMetrics = async (productionId, db, opts = {}) => {
+  const [{ rows: [costs] }, invoiced, hireItems, unbookedLabour] = await Promise.all([
     db.query(
       `SELECT
          COALESCE(SUM(CASE WHEN entry_type = 'supplier' THEN net_amount ELSE 0 END), 0) AS total_supplier,
@@ -209,17 +284,18 @@ const getSummaryMetrics = async (productionId, db) => {
     ),
     invoicedToProduction(productionId, {}, db),
     getHireCosts(productionId, db),
+    opts.includeUnbooked ? getUnbookedLabourTotal(productionId, null, db) : 0,
   ]);
 
   const totalHireCosts = hireItems.reduce((acc, h) => acc + h.total_cost, 0);
-  const totalCosts     = parseFloat(costs.total_costs) + totalHireCosts;
+  const totalCosts     = parseFloat(costs.total_costs) + unbookedLabour + totalHireCosts;
   const totalInvoiced  = invoiced.total;
   const profit         = totalInvoiced - totalCosts;
 
   return {
     vat_basis:            'ex_vat',
     total_supplier_costs: parseFloat(costs.total_supplier),
-    total_labour_costs:   parseFloat(costs.total_labour),
+    total_labour_costs:   unbookedLabour ? r2(parseFloat(costs.total_labour) + unbookedLabour) : parseFloat(costs.total_labour),
     total_hire_costs:     Number(totalHireCosts.toFixed(2)),
     total_costs_to_date:  Number(totalCosts.toFixed(2)),
     total_invoiced:       totalInvoiced,
@@ -236,8 +312,8 @@ const getSummaryMetrics = async (productionId, db) => {
 // Returns cost totals as of asAtDate — identical to a live query run that day.
 // Powers the date-specific export feature across both report types. Ex VAT (ADR-06);
 // invoiced/profit are now included so "As at" views show them too (FB-01).
-const getAsAtSnapshot = async (productionId, asAtDate, db) => {
-  const [{ rows: [snap] }, invoiced, hireItems] = await Promise.all([
+const getAsAtSnapshot = async (productionId, asAtDate, db, opts = {}) => {
+  const [{ rows: [snap] }, invoiced, hireItems, unbookedLabour] = await Promise.all([
     db.query(
       `SELECT
          COALESCE(SUM(CASE WHEN entry_type = 'supplier' THEN net_amount ELSE 0 END), 0) AS total_supplier,
@@ -251,6 +327,7 @@ const getAsAtSnapshot = async (productionId, asAtDate, db) => {
     ),
     invoicedToProduction(productionId, { asAtDate }, db),
     getHireCosts(productionId, db),
+    opts.includeUnbooked ? getUnbookedLabourTotal(productionId, asAtDate, db) : 0,
   ]);
 
   // Filter hires that started on or before asAtDate
@@ -258,7 +335,7 @@ const getAsAtSnapshot = async (productionId, asAtDate, db) => {
     .filter(h => h.hire_start_date <= asAtDate)
     .reduce((acc, h) => acc + h.total_cost, 0);
 
-  const totalCosts    = parseFloat(snap.total_costs) + totalHireCosts;
+  const totalCosts    = parseFloat(snap.total_costs) + unbookedLabour + totalHireCosts;
   const totalInvoiced = invoiced.total;
   const profit        = totalInvoiced - totalCosts;
 
@@ -266,7 +343,7 @@ const getAsAtSnapshot = async (productionId, asAtDate, db) => {
     vat_basis:            'ex_vat',
     as_at_date:           asAtDate,
     total_supplier_costs: parseFloat(snap.total_supplier),
-    total_labour_costs:   parseFloat(snap.total_labour),
+    total_labour_costs:   unbookedLabour ? r2(parseFloat(snap.total_labour) + unbookedLabour) : parseFloat(snap.total_labour),
     total_hire_costs:     Number(totalHireCosts.toFixed(2)),
     total_costs_to_date:  Number(totalCosts.toFixed(2)),
     total_invoiced:       totalInvoiced,
