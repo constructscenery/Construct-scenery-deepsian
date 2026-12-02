@@ -1,0 +1,11 @@
+BEGIN:VCARD
+VERSION:3.0
+N:;TheOffice @ Construct Scenery;;;
+FN:TheOffice @ Construct Scenery
+ORG:Construct Scenery Limited
+EMAIL;TYPE=INTERNET;TYPE=WORK;TYPE=PREF:theoffice@constructscenery.co.uk
+EMAIL;TYPE=INTERNET;TYPE=WORK:warren@constructscenery.co.uk
+EMAIL;TYPE=INTERNET;TYPE=WORK:sian@constructscenery.co.uk
+ADR;TYPE=WORK:;;Unit 4c Canal Wharf \, Station road;Langley;;SL3 6EG;United Kingdom
+URL:https://www.constructscenery.co.uk
+END:VCARD

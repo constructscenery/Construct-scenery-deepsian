@@ -10,6 +10,7 @@
 require('dotenv').config();
 const nodemailer = require('nodemailer');
 const { SESv2Client, SendEmailCommand } = require('@aws-sdk/client-sesv2');
+const { withSignatureHtml, withSignatureText } = require('../services/emailSignature');
 
 const sesClient = new SESv2Client({
   region: process.env.AWS_REGION || 'eu-north-1',
@@ -36,7 +37,8 @@ const transporter = nodemailer.createTransport({
  */
 const sendEmail = async ({ to, subject, html, text, from, replyTo, attachments }) => {
   const fromAddress = from || `"Construct Scenery" <${process.env.AWS_SES_FROM_EMAIL}>`;
-  const opts = { from: fromAddress, to, subject, html, text };
+  // Every email ends with the Construct Scenery logo linked to the contact card (services/emailSignature.js).
+  const opts = { from: fromAddress, to, subject, html: withSignatureHtml(html), text: withSignatureText(text) };
   if (replyTo)     opts.replyTo     = replyTo;
   if (attachments) opts.attachments = attachments;
 

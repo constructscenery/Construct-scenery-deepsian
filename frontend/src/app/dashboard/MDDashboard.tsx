@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import TopBar from '@/components/TopBar';
 import ProductionPLCard from '@/components/dashboard/ProductionPLCard';
+import ContactCardShare from '@/components/dashboard/ContactCardShare';
 import {
   dashboardApi, dashboardNewApi,
   type DashboardData, type CostSummaryItem, type ForecastVarianceItem, type WeeklyPLProduction,
@@ -166,6 +167,9 @@ export default function MDDashboard() {
               </Link>
             ))}
         </div>
+
+        {/* Public contact-card link to share (same card as the email signature) */}
+        <ContactCardShare />
 
         {/* ── Production P&L + Labour Costs ────────────────────────────────── */}
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">

@@ -11,6 +11,7 @@
  *   SES_CONFIGURATION_SET  — configuration set publishing events to the SNS topic
  */
 const { SESv2Client, SendEmailCommand, GetAccountCommand, GetConfigurationSetCommand } = require('@aws-sdk/client-sesv2');
+const { withSignatureHtml, withSignatureText } = require('../emailSignature');
 
 let client = null;
 let transportOverride = null;
@@ -32,7 +33,10 @@ const sanitizeTag = (value) => String(value ?? '').replace(/[^A-Za-z0-9_-]/g, '_
 /**
  * Sends one message. Resolves to { messageId }.
  */
-async function sendEmail({ fromName, to, replyTo, subject, html, text, tags = {} }) {
+async function sendEmail({ fromName, to, replyTo, subject, html: bodyHtml, text: bodyText, tags = {} }) {
+  // Every email ends with the Construct Scenery logo linked to the contact card (services/emailSignature.js).
+  const html = withSignatureHtml(bodyHtml);
+  const text = withSignatureText(bodyText);
   if (transportOverride) return transportOverride({ fromName, to, replyTo, subject, html, text, tags });
 
   const fromEmail = process.env.AWS_SES_FROM_EMAIL;
