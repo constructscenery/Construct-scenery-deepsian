@@ -29,7 +29,7 @@ export default function PublicContactPage() {
     <div className="w-full max-w-lg bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
       <div className="p-6 md:p-8 border-b border-slate-100">
         <a href={C.vcardPath} download title="Save contact details">
-          <Image src={C.logoPath} alt="Construct Scene | TheOffice" width={1080} height={270} priority className="w-full h-auto" />
+          <Image src={C.logoPath} alt="Construct Scene | TheOffice" width={1080} height={270} priority unoptimized className="w-full h-auto" />
         </a>
         <h1 className="text-xl font-semibold text-slate-900 mt-6">{C.name}</h1>
         <p className="text-sm text-slate-500">{C.company}</p>

@@ -293,6 +293,28 @@ async function start() {
     console.error('⚠️  Schema guard failed (soft-delete columns):', err.message);
   }
 
+  // Same columns as migration 1796199746349 — keeps crew uploads, phones and Supporting Docs working
+  // even if the server starts before `npm run migration:run` has been run.
+  try {
+    await db.query(`
+      ALTER TABLE crew_documents
+        ADD COLUMN IF NOT EXISTS context_type   TEXT,
+        ADD COLUMN IF NOT EXISTS file_key       TEXT,
+        ADD COLUMN IF NOT EXISTS file_size      BIGINT,
+        ADD COLUMN IF NOT EXISTS file_mime_type TEXT,
+        ADD COLUMN IF NOT EXISTS label          TEXT;
+
+      ALTER TABLE crew_members
+        ADD COLUMN IF NOT EXISTS supporting_doc_passport BOOLEAN NOT NULL DEFAULT false,
+        ADD COLUMN IF NOT EXISTS supporting_doc_pli      BOOLEAN NOT NULL DEFAULT false,
+        ADD COLUMN IF NOT EXISTS primary_phone           TEXT,
+        ADD COLUMN IF NOT EXISTS secondary_phone         TEXT;
+    `);
+    console.log('✅ Schema guard: crew document meta/label and crew phone/supporting-doc columns ensured');
+  } catch (err) {
+    console.error('⚠️  Schema guard failed (crew documents / crew phones):', err.message);
+  }
+
   try {
     await db.query(`
       CREATE TABLE IF NOT EXISTS ladders (

@@ -28,7 +28,7 @@ export default function ContactCardShare() {
 
   return (
     <div className="bg-white rounded-xl border border-slate-200 shadow-sm px-5 py-4 flex flex-col md:flex-row md:items-center gap-4">
-      <Image src={CONTACT_CARD.logoPath} alt="" aria-hidden="true" width={160} height={40} className="h-10 w-auto self-start md:self-auto" />
+      <Image src={CONTACT_CARD.logoPath} alt="" aria-hidden="true" width={160} height={40} unoptimized className="h-10 w-auto self-start md:self-auto" />
       <div className="flex-1 min-w-0">
         <h2 className="text-slate-900 font-semibold text-sm">Contact card</h2>
         <p className="text-slate-400 text-xs mt-0.5">Share this link with anyone. It opens our details and saves them to their phone in one tap. No login needed.</p>

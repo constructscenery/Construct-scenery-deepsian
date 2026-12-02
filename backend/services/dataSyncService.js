@@ -194,6 +194,8 @@ async function executeDataSync({
           account_number: decrypt(r.account_number),
           sort_code: decrypt(r.sort_code),
           emergency_contact_phone: decrypt(r.emergency_contact_phone),
+          primary_phone: decrypt(r.primary_phone),
+          secondary_phone: decrypt(r.secondary_phone),
         })),
       },
       {
