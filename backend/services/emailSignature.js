@@ -10,6 +10,9 @@
  */
 const DEFAULT_APP_URL = 'https://database.constructscenery.co.uk';
 const MARKER = 'data-cs-signature';
+// Signature-sized (the image is 1080×270, so it stays sharp on high-DPI screens).
+const LOGO_WIDTH = 220;
+const LOGO_HEIGHT = 55;
 
 const appUrl = () => (process.env.FRONTEND_URL || DEFAULT_APP_URL).trim().replace(/\/+$/, '');
 const escAttr = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -23,7 +26,7 @@ const signatureHtml = () => `
 <div ${MARKER}="1" style="max-width:620px;margin:24px auto 0;">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;"><tr><td style="padding:0;">
 <a href="${escAttr(contactCardUrl())}" title="Save Construct Scenery contact details" style="text-decoration:none;border:0;display:inline-block;">
-<img src="${escAttr(logoUrl())}" width="540" alt="Construct Scene | TheOffice — click to save contact details" style="display:block;width:540px;max-width:100%;height:auto;border:0;outline:none;text-decoration:none;" />
+<img src="${escAttr(logoUrl())}" width="${LOGO_WIDTH}" height="${LOGO_HEIGHT}" alt="Construct Scene | TheOffice — click to save contact details" style="display:block;width:${LOGO_WIDTH}px;max-width:100%;height:auto;border:0;outline:none;text-decoration:none;" />
 </a></td></tr></table>
 </div>`;
 

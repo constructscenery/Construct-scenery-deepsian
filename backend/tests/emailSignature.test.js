@@ -26,7 +26,9 @@ describe('emailSignature', () => {
     expect(out.startsWith('<div>Hello</div>')).toBe(true);
     expect(out).toContain('href="https://database.constructscenery.co.uk/construct_scenery_contact.vcf"');
     expect(out).toContain('src="https://database.constructscenery.co.uk/construct_scene_theoffice_final_lozenge.png"');
-    expect(out).toContain('width="540"');
+    expect(out).toContain('width="220"');
+    expect(out).toContain('width:220px');
+    expect(out.match(/<img /g)).toHaveLength(1);           // one logo per email
   });
 
   test('goes before </body> in a full document', () => {
