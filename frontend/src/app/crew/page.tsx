@@ -117,6 +117,10 @@ function RegisterCrewModal({ onClose, onCreated }: RegisterCrewModalProps) {
     emergency_contact_phone: '',
     company_utr: '',
     qualifications: [] as string[],
+    primary_phone: '',
+    secondary_phone: '',
+    supporting_doc_passport: false,
+    supporting_doc_pli: false,
     availability_status: 'available' as CrewAvailabilityStatus,
   });
   const [saving, setSaving] = useState(false);
@@ -203,6 +207,10 @@ function RegisterCrewModal({ onClose, onCreated }: RegisterCrewModalProps) {
         emergency_contact_relationship: form.emergency_contact_relationship || null,
         emergency_contact_phone:        form.emergency_contact_phone        || null,
         qualifications:                 form.qualifications,
+        primary_phone:                  form.primary_phone.trim()   || null,
+        secondary_phone:                form.secondary_phone.trim() || null,
+        supporting_doc_passport:        form.supporting_doc_passport,
+        supporting_doc_pli:             form.supporting_doc_pli,
         availability_status:            form.availability_status,
       });
       onCreated();
@@ -256,6 +264,14 @@ function RegisterCrewModal({ onClose, onCreated }: RegisterCrewModalProps) {
               <div className="col-span-2">
                 <label className={labelCls}>Email</label>
                 <input type="email" className={inputCls} placeholder="james@example.com" value={form.email} onChange={set('email')} />
+              </div>
+              <div>
+                <label className={labelCls}>Primary Phone</label>
+                <input type="tel" className={inputCls} placeholder="+44 7700 900000" value={form.primary_phone} onChange={set('primary_phone')} />
+              </div>
+              <div>
+                <label className={labelCls}>Secondary Phone</label>
+                <input type="tel" className={inputCls} placeholder="Optional" value={form.secondary_phone} onChange={set('secondary_phone')} />
               </div>
             </div>
             <div className="mt-4">
@@ -380,6 +396,24 @@ function RegisterCrewModal({ onClose, onCreated }: RegisterCrewModalProps) {
                 <label className={labelCls}>Sort Code</label>
                 <input className={inputCls} placeholder="00-00-00" value={form.sort_code} onChange={set('sort_code')} />
               </div>
+            </div>
+          </div>
+
+          {/* Supporting Docs */}
+          <div>
+            <p className="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-3">Supporting Docs</p>
+            <div className="flex flex-wrap gap-3">
+              {([['supporting_doc_passport', 'Passport'], ['supporting_doc_pli', 'PLI (Public Liability Insurance)']] as const).map(([key, text]) => (
+                <label key={key} className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="w-4 h-4 text-blue-600 border-slate-300 rounded focus:ring-blue-500"
+                    checked={form[key]}
+                    onChange={e => { const checked = e.target.checked; setForm(f => ({ ...f, [key]: checked })); }}
+                  />
+                  {text}
+                </label>
+              ))}
             </div>
           </div>
 
@@ -1175,6 +1209,7 @@ export default function CrewPage() {
     return (
       r.first_name.toLowerCase().includes(q) ||
       r.last_name.toLowerCase().includes(q) ||
+      `${r.first_name} ${r.last_name}`.toLowerCase().includes(q.replace(/\s+/g, ' ').trim()) ||
       r.email.toLowerCase().includes(q) ||
       r.crew_trade.toLowerCase().includes(q) ||
       (r.phone && r.phone.toLowerCase().includes(q))

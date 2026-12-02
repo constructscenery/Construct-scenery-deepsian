@@ -6,7 +6,12 @@ const { logAudit }         = require('../services/auditService');
 const ENCRYPTED_FIELDS = new Set([
   'home_address', 'account_name', 'account_number',
   'sort_code', 'emergency_contact_phone',
+  'primary_phone', 'secondary_phone',
 ]);
+
+// Optional text: trimmed, '' → null (so a cleared field is stored as NULL, not an empty string)
+const optText = v => (v === undefined ? undefined : (v === null || String(v).trim() === '' ? null : String(v).trim()));
+const DOC_LABEL_MAX = 100;
 
 function encryptCrewFields(data) {
   const out = { ...data };
@@ -120,12 +125,15 @@ const getAllCrew = async (req, res) => {
         )`);
       }
     }
-    if (req.query.search) {
-      conditions.push(
-        `(cm.first_name ILIKE $${i} OR cm.last_name ILIKE $${i} OR cm.crew_number ILIKE $${i} OR cm.crew_trade ILIKE $${i} OR cm.crew_rank ILIKE $${i})`
-      );
-      params.push(`%${req.query.search}%`);
-      i++;
+    if (req.query.search && String(req.query.search).trim()) {
+      // Each word must match somewhere, so "John Smith" (full name) works as well as "John" or "Smith".
+      for (const word of String(req.query.search).trim().split(/\s+/)) {
+        conditions.push(
+          `(cm.first_name ILIKE $${i} OR cm.last_name ILIKE $${i} OR CONCAT(cm.first_name, ' ', cm.last_name) ILIKE $${i} OR cm.crew_number ILIKE $${i} OR cm.crew_trade ILIKE $${i} OR cm.crew_rank ILIKE $${i})`
+        );
+        params.push(`%${word}%`);
+        i++;
+      }
     }
     if (req.query.production_id) {
       conditions.push(
@@ -179,6 +187,7 @@ const createCrewMember = async (req, res) => {
     account_name, account_number, sort_code,
     emergency_contact_name, emergency_contact_relationship, emergency_contact_phone,
     qualifications, company_utr,
+    primary_phone, secondary_phone, supporting_doc_passport, supporting_doc_pli,
   } = req.body;
 
   if (!first_name || !last_name || !employment_status || !crew_trade || !crew_rank)
@@ -196,8 +205,9 @@ const createCrewMember = async (req, res) => {
           account_name, account_number, sort_code,
           emergency_contact_name, emergency_contact_relationship, emergency_contact_phone,
           qualifications, company_utr,
+          primary_phone, secondary_phone, supporting_doc_passport, supporting_doc_pli,
           is_active)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,true)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,true)
        RETURNING *`,
       [
         crew_number, first_name, last_name, date_of_birth || null,
@@ -213,6 +223,10 @@ const createCrewMember = async (req, res) => {
         encrypt(emergency_contact_phone) || null,
         qualifications || [],
         company_utr || null,
+        encrypt(optText(primary_phone)) || null,
+        encrypt(optText(secondary_phone)) || null,
+        supporting_doc_passport === true,
+        supporting_doc_pli === true,
       ]
     );
     res.status(201).json(decryptCrewMember(rows[0]));
@@ -288,11 +302,14 @@ const updateCrewMember = async (req, res) => {
     'account_name', 'account_number', 'sort_code',
     'emergency_contact_name', 'emergency_contact_relationship', 'emergency_contact_phone',
     'qualifications', 'company_utr',
+    'primary_phone', 'secondary_phone', 'supporting_doc_passport', 'supporting_doc_pli',
     'is_active',
     'availability_status',
   ];
   const updates = {};
   allowed.forEach(f => { if (req.body[f] !== undefined) updates[f] = req.body[f]; });
+  for (const f of ['primary_phone', 'secondary_phone']) if (f in updates) updates[f] = optText(updates[f]);
+  for (const f of ['supporting_doc_passport', 'supporting_doc_pli']) if (f in updates) updates[f] = updates[f] === true;
 
   if (!Object.keys(updates).length)
     return res.status(400).json({ error: 'No updatable fields provided' });
@@ -344,6 +361,9 @@ const addDocument = async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No file provided' });
 
   const { context_type, production_id } = req.body;
+  const label = optText(req.body.label) ?? null;
+  if (label && label.length > DOC_LABEL_MAX)
+    return res.status(400).json({ error: `label must be ${DOC_LABEL_MAX} characters or fewer` });
   const validContextTypes = ['crew_identity', 'crew_contract'];
   if (!context_type || !validContextTypes.includes(context_type))
     return res.status(400).json({ error: `context_type must be one of: ${validContextTypes.join(', ')}` });
@@ -358,17 +378,18 @@ const addDocument = async (req, res) => {
 
     const { rows } = await db.query(
       `INSERT INTO crew_documents
-         (crew_member_id, document_type, context_type, production_id, file_url, file_key, file_name, file_size, file_mime_type)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+         (crew_member_id, document_type, context_type, production_id, file_url, file_key, file_name, file_size, file_mime_type, label)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
        RETURNING *`,
       [
         req.params.id, docType, context_type,
         context_type === 'crew_contract' ? production_id : null,
-        url, key, req.file.originalname, size, req.file.mimetype,
+        url, key, req.file.originalname, size, req.file.mimetype, label,
       ]
     );
     res.status(201).json(rows[0]);
   } catch (err) {
+    if (!err.status) console.error('addDocument:', err);
     res.status(err.status ?? 500).json({ error: err.message });
   }
 };

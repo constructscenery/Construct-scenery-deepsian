@@ -718,9 +718,14 @@ if (r.id) pm.environment.set("setId", r.id);
   "sort_code": "20-14-56",
   "emergency_contact_name": "Linda Hargreaves",
   "emergency_contact_relationship": "Spouse",
-  "emergency_contact_phone": "07700900123"
+  "emergency_contact_phone": "07700900123",
+  "primary_phone": "07700900456",
+  "secondary_phone": null,
+  "supporting_doc_passport": true,
+  "supporting_doc_pli": false
 }
 ```
+> Dec 2026: `primary_phone` and `secondary_phone` are optional and encrypted at rest. `supporting_doc_passport` and `supporting_doc_pli` are the "Supporting Docs" tick boxes (default `false`).
 
 **Expected — 201:**
 ```json
@@ -779,7 +784,7 @@ if (r.id) pm.environment.set("crewId2", r.id);
 ### 3.4 — Get All Crew
 
 **GET** `{{baseUrl}}/api/crew`  
-**Optional query params:** `?trade=Carpenters` or `?search=Tom`
+**Optional query params:** `?trade=Carpenters` or `?search=Tom`. Search matches every word, so a full name works too: `?search=Tom Hargreaves`.
 
 ---
 
@@ -834,8 +839,11 @@ if (r.id) pm.environment.set("crewId2", r.id);
 
 | Key | Value | Type |
 |---|---|---|
-| `file` | *(any image or PDF)* | File |
-| `document_type` | `government_id` | Text |
+| `file` | *(PDF, JPEG or PNG, max 25 MB)* | File |
+| `context_type` | `crew_identity` (or `crew_contract` + `production_id`) | Text |
+| `label` | `Passport` *(optional, max 100 characters)* | Text |
+
+**Expected — 201:** the document row, including `label`. **400** if `context_type` is missing or invalid, or `label` is over 100 characters.
 
 **📌 Postman Tests:**
 ```javascript
@@ -859,9 +867,12 @@ if (r.id) pm.environment.set("docId", r.id);
 ```json
 {
   "sort_code": "20-14-57",
-  "account_number": "12345679"
+  "account_number": "12345679",
+  "primary_phone": "07700900789",
+  "supporting_doc_pli": true
 }
 ```
+> An empty `primary_phone` / `secondary_phone` clears it (stored as NULL).
 
 ---
 

@@ -31,6 +31,23 @@ export class CrewDocument {
   @Column({ type: 'text', name: 'file_name' })
   fileName: string;
 
+  // 'crew_identity' | 'crew_contract' — declared so `migration:generate` never drops these again
+  @Column({ type: 'text', name: 'context_type', nullable: true })
+  contextType: string | null;
+
+  @Column({ type: 'text', name: 'file_key', nullable: true })
+  fileKey: string | null;
+
+  @Column({ type: 'bigint', name: 'file_size', nullable: true })
+  fileSize: string | null;
+
+  @Column({ type: 'text', name: 'file_mime_type', nullable: true })
+  fileMimeType: string | null;
+
+  // Optional label to categorise the document (e.g. "Passport", "PLI certificate")
+  @Column({ type: 'text', name: 'label', nullable: true })
+  label: string | null;
+
   @CreateDateColumn({ name: 'uploaded_at', type: 'timestamptz' })
   uploadedAt: Date;
 }

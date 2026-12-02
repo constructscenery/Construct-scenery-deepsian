@@ -76,6 +76,10 @@ function EditCrewModal({ member, onClose, onSaved }: EditModalProps) {
     availability_status:            (member.availability_status || 'available') as CrewAvailabilityStatus,
     company_utr:                    member.company_utr ?? '',
     qualifications:                 member.qualifications ?? [],
+    primary_phone:                  member.primary_phone ?? '',
+    secondary_phone:                member.secondary_phone ?? '',
+    supporting_doc_passport:        member.supporting_doc_passport ?? false,
+    supporting_doc_pli:             member.supporting_doc_pli ?? false,
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -130,6 +134,10 @@ function EditCrewModal({ member, onClose, onSaved }: EditModalProps) {
         is_active:                      form.is_active,
         company_utr:                    isSE ? (form.company_utr || null) : null,
         qualifications:                 form.qualifications,
+        primary_phone:                  form.primary_phone.trim()   || null,
+        secondary_phone:                form.secondary_phone.trim() || null,
+        supporting_doc_passport:        form.supporting_doc_passport,
+        supporting_doc_pli:             form.supporting_doc_pli,
       });
       onSaved();
     } catch (err: unknown) {
@@ -170,6 +178,10 @@ function EditCrewModal({ member, onClose, onSaved }: EditModalProps) {
             </div>
             <div className="mt-4">
               <label className={lbl}>Email</label><input type="email" className={inp} value={form.email} onChange={set('email')} />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
+              <div><label className={lbl}>Primary Phone</label><input type="tel" className={inp} placeholder="+44 7700 900000" value={form.primary_phone} onChange={set('primary_phone')} /></div>
+              <div><label className={lbl}>Secondary Phone</label><input type="tel" className={inp} placeholder="Optional" value={form.secondary_phone} onChange={set('secondary_phone')} /></div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
               <div><label className={lbl}>Date of Birth</label><input type="date" className={inp} value={form.date_of_birth} onChange={set('date_of_birth')} max={new Date().toISOString().split('T')[0]} /></div>
@@ -254,6 +266,24 @@ function EditCrewModal({ member, onClose, onSaved }: EditModalProps) {
               <div><label className={lbl}>Account Name</label><input className={inp} value={form.account_name} onChange={set('account_name')} /></div>
               <div><label className={lbl}>Account Number</label><input className={inp} value={form.account_number} onChange={set('account_number')} /></div>
               <div><label className={lbl}>Sort Code</label><input className={inp} value={form.sort_code} onChange={set('sort_code')} /></div>
+            </div>
+          </div>
+
+          {/* Supporting Docs */}
+          <div>
+            <p className="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-3">Supporting Docs</p>
+            <div className="flex flex-wrap gap-3">
+              {([['supporting_doc_passport', 'Passport'], ['supporting_doc_pli', 'PLI (Public Liability Insurance)']] as const).map(([key, text]) => (
+                <label key={key} className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="w-4 h-4 text-blue-600 border-slate-300 rounded focus:ring-blue-500"
+                    checked={form[key]}
+                    onChange={e => { const checked = e.target.checked; setForm(f => ({ ...f, [key]: checked })); }}
+                  />
+                  {text}
+                </label>
+              ))}
             </div>
           </div>
 
@@ -393,8 +423,12 @@ interface UploadDocModalProps {
   onUploaded: () => void;
 }
 
+// Suggested labels for crew documents (free text is allowed too).
+const DOC_LABELS = ['Passport', 'Driving Licence', 'PLI Certificate', 'Right to Work', 'CSCS Card', 'Qualification Certificate', 'Contract', 'Other'];
+
 function UploadDocModal({ crewId, contextType, productions, onClose, onUploaded }: UploadDocModalProps) {
   const [productionId, setProductionId] = useState(productions.length === 1 ? productions[0].id : '');
+  const [label, setLabel] = useState(contextType === 'crew_contract' ? 'Contract' : '');
   const [file, setFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -408,6 +442,7 @@ function UploadDocModal({ crewId, contextType, productions, onClose, onUploaded 
     const fd = new FormData();
     fd.append('file', file);
     fd.append('context_type', contextType);
+    if (label.trim()) fd.append('label', label.trim());
     if (contextType === 'crew_contract') fd.append('production_id', productionId);
     try {
       await crewApi.uploadDocument(crewId, fd);
@@ -441,6 +476,14 @@ function UploadDocModal({ crewId, contextType, productions, onClose, onUploaded 
               </select>
             </div>
           )}
+
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">Label <span className="text-slate-400">(pick or type your own)</span></label>
+            <input className={inp} list="crew-doc-labels" maxLength={100} placeholder="e.g. Passport" value={label} onChange={e => setLabel(e.target.value)} />
+            <datalist id="crew-doc-labels">
+              {DOC_LABELS.map(l => <option key={l} value={l} />)}
+            </datalist>
+          </div>
 
           <div>
             <label className="block text-xs font-medium text-slate-600 mb-1">File * <span className="text-slate-400">(PDF, JPG, PNG · max 25 MB)</span></label>
@@ -729,7 +772,14 @@ export default function CrewDetailPage() {
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-3 pt-2 border-t border-slate-100">
                   <Detail icon={<Phone size={13} />} label="Email" value={m.email} />
+                  <Detail icon={<Phone size={13} />} label="Primary Phone" value={m.primary_phone ?? null} />
+                  <Detail icon={<Phone size={13} />} label="Secondary Phone" value={m.secondary_phone ?? null} />
                   <Detail icon={<Calendar size={13} />} label="Date of Birth" value={m.date_of_birth ? fmtDate(m.date_of_birth) : null} />
+                  <Detail
+                    icon={<FileText size={13} />}
+                    label="Supporting Docs"
+                    value={[m.supporting_doc_passport && 'Passport', m.supporting_doc_pli && 'PLI'].filter(Boolean).join(' · ') || 'None ticked'}
+                  />
                   <Detail icon={<CreditCard size={13} />} label="Withholding Rate" value={m.paye_withholding_rate != null ? `${m.paye_withholding_rate}%` : null} />
                   {m.home_address && (
                     <Detail icon={<Building2 size={13} />} label="Home Address" value={m.home_address} />
@@ -851,7 +901,10 @@ export default function CrewDetailPage() {
                             <div className="flex items-center gap-3 min-w-0">
                               <FileText size={15} className="text-slate-400 flex-shrink-0" />
                               <div className="min-w-0">
-                                <p className="text-slate-800 text-sm font-medium truncate">{doc.file_name}</p>
+                                <p className="text-slate-800 text-sm font-medium truncate">
+                                  {doc.label && <span className="inline-block mr-2 px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px] font-semibold align-middle">{doc.label}</span>}
+                                  {doc.file_name}
+                                </p>
                                 <p className="text-slate-400 text-xs">Uploaded {fmtDate(doc.uploaded_at)}</p>
                               </div>
                             </div>
@@ -905,7 +958,10 @@ export default function CrewDetailPage() {
                                 <div className="flex items-center gap-3 min-w-0">
                                   <FileText size={15} className="text-blue-400 flex-shrink-0" />
                                   <div className="min-w-0">
-                                    <p className="text-slate-800 text-sm font-medium truncate">{doc.file_name}</p>
+                                    <p className="text-slate-800 text-sm font-medium truncate">
+                                  {doc.label && <span className="inline-block mr-2 px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px] font-semibold align-middle">{doc.label}</span>}
+                                  {doc.file_name}
+                                </p>
                                     <p className="text-slate-400 text-xs">Uploaded {fmtDate(doc.uploaded_at)}</p>
                                   </div>
                                 </div>

@@ -65,6 +65,36 @@ export class CrewMember {
   @Column({ type: 'text', name: 'emergency_contact_phone', nullable: true, transformer: encryptTransformer })
   emergencyContactPhone: string | null;
 
+  // Optional contact numbers — personal phone numbers, encrypted at rest
+  @Column({ type: 'text', name: 'primary_phone', nullable: true, transformer: encryptTransformer })
+  primaryPhone: string | null;
+
+  @Column({ type: 'text', name: 'secondary_phone', nullable: true, transformer: encryptTransformer })
+  secondaryPhone: string | null;
+
+  // "Supporting Docs" tick boxes
+  @Column({ type: 'boolean', name: 'supporting_doc_passport', default: false })
+  supportingDocPassport: boolean;
+
+  @Column({ type: 'boolean', name: 'supporting_doc_pli', default: false })
+  supportingDocPli: boolean;
+
+  // Columns added by hand-written migrations — declared here so `migration:generate` never drops them again
+  @Column({ type: 'text', array: true, name: 'qualifications', nullable: true, default: () => "'{}'" })
+  qualifications: string[] | null;
+
+  @Column({ type: 'text', name: 'company_utr', nullable: true })
+  companyUtr: string | null;
+
+  @Column({ type: 'text', name: 'account_code', nullable: true })
+  accountCode: string | null;
+
+  @Column({ type: 'boolean', name: 'is_archived', default: false })
+  isArchived: boolean;
+
+  @Column({ type: 'timestamp', name: 'deleted_at', nullable: true })
+  deletedAt: Date | null;
+
   @Column({ type: 'boolean', name: 'is_active', default: true })
   isActive: boolean;
 

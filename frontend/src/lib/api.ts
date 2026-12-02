@@ -814,6 +814,10 @@ export type CrewMember = {
   emergency_contact_phone: string | null;
   qualifications: string[];
   company_utr: string | null;
+  primary_phone?: string | null;
+  secondary_phone?: string | null;
+  supporting_doc_passport?: boolean;
+  supporting_doc_pli?: boolean;
   created_at: string;
   is_archived?: boolean;
   deleted_at?: string | null;
@@ -826,6 +830,7 @@ export type CrewDocument = {
   crew_member_id: string;
   document_type: 'government_id' | 'contract' | 'other';
   context_type: 'crew_identity' | 'crew_contract' | null;
+  label?: string | null;
   production_id: string | null;
   production_name?: string | null;
   file_url: string;
