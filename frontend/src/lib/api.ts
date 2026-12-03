@@ -2667,6 +2667,15 @@ export const safetyHealthApi = {
     const url = URL.createObjectURL(await response.blob());
     const anchor = document.createElement('a'); anchor.href = url; anchor.download = filename; anchor.click(); URL.revokeObjectURL(url);
   },
+  /** Email a package of H&S documents. FormData: to, cc, subject, message, document_ids (JSON), files[] */
+  email: (formData: FormData) => fetch('/api/safety-health/email', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${typeof window !== 'undefined' ? localStorage.getItem('cs_token') ?? '' : ''}` },
+    body: formData,
+  }).then(async response => {
+    if (!response.ok) { const error = await response.json().catch(() => ({})); throw new Error(error.error ?? response.statusText); }
+    return response.json() as Promise<{ message: string; recipients: string[]; attachments: string[] }>;
+  }),
   publicUrl: (token: string) => `${window.location.origin}/api/public/safety-health/${token}`,
   publicList: (params?: Record<string, string>) => {
     const qs = params ? '?' + new URLSearchParams(params).toString() : '';

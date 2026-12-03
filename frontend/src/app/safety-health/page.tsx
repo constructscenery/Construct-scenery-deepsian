@@ -5,8 +5,9 @@ import TopBar from '@/components/TopBar';
 import PublicQr from '@/components/PublicQr';
 import { useAuth } from '@/contexts/AuthContext';
 import { productionsApi, safetyHealthApi, type Production, type SafetyHealthDocument, type SafetyHealthDocumentType } from '@/lib/api';
-import { Check, ChevronDown, Copy, Download, ExternalLink, FileText, HeartPulse, Pencil, QrCode, Search, Trash2, Upload, X } from 'lucide-react';
+import { Check, ChevronDown, Copy, Download, ExternalLink, FileText, HeartPulse, Mail, Pencil, QrCode, Search, Trash2, Upload, X } from 'lucide-react';
 import PaginationScrollIndicator from '@/components/PaginationScrollIndicator';
+import EmailDocumentsModal from './EmailDocumentsModal';
 
 const tabs: Array<{ type: SafetyHealthDocumentType; label: string; description: string }> = [
   { type: 'risk_template', label: 'Risk Assessment Template', description: 'The standard Word template available for download and completion.' },
@@ -34,6 +35,7 @@ export default function SafetyHealthPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [showUpload, setShowUpload] = useState(false);
+  const [showEmail, setShowEmail] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [date, setDate] = useState('');
   const [expiryDate, setExpiryDate] = useState('');
@@ -162,7 +164,10 @@ export default function SafetyHealthPage() {
         </div>
         <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
           <div className="flex items-start gap-3"><div className="p-2 bg-blue-50 text-blue-600 rounded-lg"><HeartPulse size={18} /></div><div><h2 className="text-slate-800 font-semibold">{currentTab.label}</h2><p className="text-slate-500 text-sm mt-1">{currentTab.description}</p></div></div>
-          {isUploader && <button onClick={() => openUpload()} className="flex items-center justify-center gap-2 bg-blue-600 text-white rounded-lg px-4 py-2 text-sm font-medium"><Upload size={14} /> Upload</button>}
+          {isUploader && <div className="flex flex-wrap gap-2">
+            <button onClick={() => setShowEmail(true)} className="flex items-center justify-center gap-2 border border-blue-200 text-blue-700 rounded-lg px-4 py-2 text-sm font-medium hover:bg-blue-50"><Mail size={14} /> Email documents</button>
+            <button onClick={() => openUpload()} className="flex items-center justify-center gap-2 bg-blue-600 text-white rounded-lg px-4 py-2 text-sm font-medium"><Upload size={14} /> Upload</button>
+          </div>}
         </div>
         {activeType === 'risk_template' && <div className="mt-5 border border-slate-200 rounded-lg p-4 flex items-center justify-between gap-3"><div className="flex items-center gap-3"><FileText size={20} className="text-blue-600" /><div><p className="text-sm font-medium text-slate-800">{template?.file_name || 'No template uploaded yet'}</p><p className="text-xs text-slate-400">Word document template</p></div></div>{template && <div className="flex items-center gap-3"><button onClick={() => safetyHealthApi.download(template.id, template.file_name)} className="flex items-center gap-2 text-sm text-blue-600"><Download size={14} /> Download</button>{!isGuest && <><button onClick={() => openUpload(template)} className="flex items-center gap-1 text-sm text-amber-700"><Pencil size={13} /> Edit</button><button onClick={() => handleDelete(template)} className="text-sm text-red-600">Delete</button></>}</div>}</div>}
         {activeType !== 'risk_template' && <>
@@ -295,6 +300,7 @@ export default function SafetyHealthPage() {
           />
         </>}
       </section>
+      {showEmail && <EmailDocumentsModal senderName={user?.full_name} onClose={() => setShowEmail(false)} />}
       {showUpload && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/40" onClick={() => !saving && setShowUpload(false)} />

@@ -375,6 +375,7 @@ function RegisterCrewModal({ onClose, onCreated }: RegisterCrewModalProps) {
                 <div>
                   <label className={labelCls}>VAT Reg. Number</label>
                   <input className={inputCls} placeholder="e.g. GB123456789" value={form.vat_registration_number} onChange={set('vat_registration_number')} />
+                  <p className="text-[11px] text-slate-400 mt-1">Filled in = VAT registered: 20% VAT is added to their timesheets and pay runs.</p>
                 </div>
               </div>
             </div>

@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const db = require('../config/db');
 const fileStorage = require('../services/fileStorage');
 const { logAudit } = require('../services/auditService');
+const { sendEmail } = require('../config/email');
 
 // SafetyHealthDocumentType
 const TYPES = new Set(['risk_template', 'risk_assessment', 'coshh', 'insurance']);
@@ -249,4 +250,83 @@ const publicDocument = async (req, res) => {
   } catch (err) { res.status(500).json({ error: 'Unable to open public certificate' }); }
 };
 
-module.exports = { listDocuments, listPublicDocuments, uploadDocument, replaceDocument, deleteDocument, downloadDocument, publicDocument };
+// ─── POST /api/safety-health/email ───────────────────────────────────────────
+// Email a package of Health & Safety documents (e.g. a filled Safety Management Plan and the insurer's
+// TWIMC letter) to anyone. Attachments come from the H&S library (document_ids) and/or files attached
+// to this email only (files — not stored). Replies go to the sender's own address.
+const EMAIL_RE = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_RECIPIENTS = 20;
+const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024; // total, keeps the message well under the SES size limit
+const parseEmails = (value) => [...new Set(String(value || '').split(/[\s,;]+/).map(v => v.trim().toLowerCase()).filter(Boolean))];
+const escapeHtml = (value) => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const emailDocuments = async (req, res) => {
+  const to = parseEmails(req.body.to);
+  const cc = parseEmails(req.body.cc).filter(e => !to.includes(e));
+  const subject = String(req.body.subject || '').trim();
+  const message = String(req.body.message || '').trim();
+  const documentIds = [...new Set(parseProductionIds(req.body.document_ids).map(String))];
+  const files = req.files || [];
+
+  if (!to.length) return res.status(400).json({ error: 'Add at least one recipient' });
+  const badEmail = [...to, ...cc].find(e => !EMAIL_RE.test(e));
+  if (badEmail) return res.status(400).json({ error: `"${badEmail}" is not a valid email address` });
+  if (to.length + cc.length > MAX_RECIPIENTS) return res.status(400).json({ error: `No more than ${MAX_RECIPIENTS} recipients per email` });
+  if (!subject) return res.status(400).json({ error: 'Subject is required' });
+  if (subject.length > 200) return res.status(400).json({ error: 'Subject must be 200 characters or fewer' });
+  if (message.length > 10000) return res.status(400).json({ error: 'Message is too long' });
+  if (documentIds.some(id => !UUID_RE.test(id))) return res.status(400).json({ error: 'Invalid document selection' });
+  if (!documentIds.length && !files.length) return res.status(400).json({ error: 'Attach at least one document' });
+
+  try {
+    let docs = [];
+    if (documentIds.length) {
+      const { rows } = await db.query(
+        'SELECT id, file_url, file_name, file_size, file_mime_type FROM safety_health_documents WHERE id = ANY($1::uuid[])',
+        [documentIds]
+      );
+      if (rows.length !== documentIds.length) return res.status(400).json({ error: 'One or more selected documents were not found' });
+      const byId = new Map(rows.map(r => [r.id, r]));
+      docs = documentIds.map(id => byId.get(id));
+    }
+    const totalBytes = docs.reduce((s, d) => s + Number(d.file_size || 0), 0) + files.reduce((s, f) => s + f.size, 0);
+    if (totalBytes > MAX_ATTACHMENT_BYTES) {
+      return res.status(400).json({ error: `Attachments total ${(totalBytes / 1048576).toFixed(1)} MB — the limit is 20 MB per email` });
+    }
+
+    const attachments = [];
+    for (const d of docs) {
+      attachments.push({ filename: d.file_name, content: await fileStorage.getFileBuffer(d.file_url), contentType: d.file_mime_type || undefined });
+    }
+    for (const f of files) attachments.push({ filename: f.originalname, content: f.buffer, contentType: f.mimetype });
+
+    const html = `<div style="font-family:Arial,sans-serif;max-width:620px;margin:0 auto;color:#0f172a;line-height:1.5;font-size:14px">${
+      message ? escapeHtml(message).replace(/\r?\n/g, '<br>') : ''
+    }</div>`;
+    try {
+      await sendEmail({ to, cc, subject, html, text: message || undefined, replyTo: req.user?.email || undefined, attachments });
+    } catch (err) {
+      return res.status(502).json({ error: `The email could not be sent: ${err.message}` });
+    }
+
+    const names = attachments.map(a => a.filename);
+    await logAudit({
+      userId: req.user?.id,
+      userName: req.user?.full_name,
+      userRole: req.user?.role,
+      category: 'safety_document',
+      action: 'safety_documents_emailed',
+      entityType: 'safety_health_documents',
+      entityId: null,
+      details: `Emailed ${names.length} document(s) to ${[...to, ...cc].join(', ')}: ${names.join(', ')}`,
+      metadata: { to, cc, subject, document_ids: documentIds, attached_files: files.map(f => f.originalname) },
+    });
+    res.json({ message: 'Email sent', recipients: [...to, ...cc], attachments: names });
+  } catch (err) {
+    console.error('emailSafetyHealthDocuments:', err);
+    res.status(500).json({ error: 'Unable to send the documents' });
+  }
+};
+
+module.exports = { listDocuments, listPublicDocuments, uploadDocument, replaceDocument, deleteDocument, downloadDocument, publicDocument, emailDocuments };

@@ -111,7 +111,7 @@ function EditCrewModal({ member, onClose, onSaved }: EditModalProps) {
     setSaving(true);
     setError('');
     try {
-      await crewApi.update(member.id, {
+      const saved = await crewApi.update(member.id, {
         first_name:                     form.first_name.trim(),
         last_name:                      form.last_name.trim(),
         email:                          form.email || null,
@@ -139,6 +139,9 @@ function EditCrewModal({ member, onClose, onSaved }: EditModalProps) {
         supporting_doc_passport:        form.supporting_doc_passport,
         supporting_doc_pli:             form.supporting_doc_pli,
       });
+      // The API re-applies VAT to this person's open timesheets when their VAT status changes.
+      const vatUpdated = (saved as { vat_timesheets_updated?: number }).vat_timesheets_updated ?? 0;
+      if (vatUpdated > 0) alert(`VAT updated on ${vatUpdated} open timesheet${vatUpdated === 1 ? '' : 's'} for this crew member.`);
       onSaved();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to save');
@@ -253,7 +256,7 @@ function EditCrewModal({ member, onClose, onSaved }: EditModalProps) {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="sm:col-span-2"><label className={lbl}>Company Name</label><input className={inp} value={form.company_name} onChange={set('company_name')} /></div>
                 <div><label className={lbl}>Company Reg. Number</label><input className={inp} value={form.company_registration_number} onChange={set('company_registration_number')} /></div>
-                <div><label className={lbl}>VAT Reg. Number</label><input className={inp} value={form.vat_registration_number} onChange={set('vat_registration_number')} /></div>
+                <div><label className={lbl}>VAT Reg. Number</label><input className={inp} value={form.vat_registration_number} onChange={set('vat_registration_number')} /><p className="text-[11px] text-slate-400 mt-1">Filled in = VAT registered: 20% VAT is added to their timesheets and pay runs.</p></div>
                 <div><label className={lbl}>Company UTR</label><input className={inp} placeholder="e.g. 12345 67890" value={form.company_utr} onChange={set('company_utr')} /></div>
               </div>
             </div>

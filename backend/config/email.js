@@ -33,13 +33,15 @@ const transporter = nodemailer.createTransport({
  * @param {string}          [opts.text]      - Plain-text fallback
  * @param {string}          [opts.from]      - Override sender
  * @param {string}          [opts.replyTo]   - Reply-to address
+ * @param {string|string[]} [opts.cc]        - CC recipient(s)
  * @param {Array}           [opts.attachments] - nodemailer attachment objects
  */
-const sendEmail = async ({ to, subject, html, text, from, replyTo, attachments }) => {
+const sendEmail = async ({ to, cc, subject, html, text, from, replyTo, attachments }) => {
   const fromAddress = from || `"Construct Scenery" <${process.env.AWS_SES_FROM_EMAIL}>`;
   // Every email ends with the Construct Scenery logo linked to the contact card (services/emailSignature.js).
   const opts = { from: fromAddress, to, subject, html: withSignatureHtml(html), text: withSignatureText(text) };
   if (replyTo)     opts.replyTo     = replyTo;
+  if (cc && cc.length) opts.cc     = cc;
   if (attachments) opts.attachments = attachments;
 
   try {

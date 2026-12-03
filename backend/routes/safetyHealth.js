@@ -15,7 +15,24 @@ const upload = multer({
   },
 });
 
+// Files attached to an H&S email (not stored): PDF, Word or images, up to 10 files.
+const EMAIL_ATTACHMENT_TYPES = new Set([
+  'application/pdf', 'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'image/jpeg', 'image/png',
+]);
+const emailUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 20 * 1024 * 1024, files: 10 },
+  fileFilter: (_req, file, cb) => {
+    const allowed = EMAIL_ATTACHMENT_TYPES.has(file.mimetype);
+    cb(allowed ? null : new Error(`"${file.originalname}" is not a PDF, Word document or image`), allowed);
+  },
+});
+const emailFiles = (req, res, next) => emailUpload.array('files', 10)(req, res, err => (err ? res.status(400).json({ error: err.message }) : next()));
+
 router.get('/', ctrl.listDocuments);
+router.post('/email', requireRole(...ALL_ROLES), emailFiles, ctrl.emailDocuments);
 router.get('/:id/download', ctrl.downloadDocument);
 router.post('/upload', upload.single('file'), ctrl.uploadDocument);
 router.put('/:id', upload.single('file'), requireRole(...ALL_ROLES), ctrl.replaceDocument);

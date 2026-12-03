@@ -65,7 +65,7 @@ const EMPTY_FORM: FormData = {
 function SkeletonRow() {
   return (
     <tr className="border-b border-slate-100 animate-pulse">
-      {Array.from({ length: 6 }).map((_, i) => (
+      {Array.from({ length: 5 }).map((_, i) => (
         <td key={i} className="px-4 py-3.5">
           <div className="h-3 bg-slate-200 rounded w-full" />
         </td>
@@ -101,7 +101,6 @@ export default function SuppliersPage() {
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('');
   const [locationFilter, setLocationFilter] = useState('');
   const [activeTab, setActiveTab] = useState<'suppliers' | 'history'>('suppliers');
   const [selectedSupplier, setSelectedSupplier] = useState<Supplier | null>(null);
@@ -188,7 +187,6 @@ export default function SuppliersPage() {
         item.zip_code,
       ].filter(Boolean).join(' ').toLowerCase();
       const matchesSearch = !q || searchableText.includes(q);
-      const matchesCategory = !categoryFilter || item.category === categoryFilter;
       const location = [item.street_name, item.city, item.county, item.zip_code].filter(Boolean).join(' ').toLowerCase();
       const matchesLocation = !locationFilter || location.includes(locationFilter.toLowerCase());
       const matchesArchive =
@@ -197,20 +195,19 @@ export default function SuppliersPage() {
           : archiveFilter === 'archived'
             ? Boolean(item.is_archived)
             : !item.is_archived;
-      return matchesSearch && matchesCategory && matchesLocation && matchesArchive;
+      return matchesSearch && matchesLocation && matchesArchive;
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 
-  const supplierCategories = Array.from(new Set(items.map(item => item.category).filter((value): value is string => !!value))).sort();
   const supplierLocations = Array.from(new Set(items
     .map(item => [item.city, item.county].filter(Boolean).join(', '))
     .filter(Boolean))).sort();
 
-  const hasSupplierFilters = Boolean(search || categoryFilter || locationFilter || archiveFilter !== 'active');
+  const hasSupplierFilters = Boolean(search || locationFilter || archiveFilter !== 'active');
 
   useEffect(() => {
     setPage(1);
-  }, [search, categoryFilter, locationFilter, archiveFilter]);
+  }, [search, locationFilter, archiveFilter]);
 
   useEffect(() => {
     setHistoryPage(1);
@@ -218,7 +215,6 @@ export default function SuppliersPage() {
 
   function clearSupplierFilters() {
     setSearch('');
-    setCategoryFilter('');
     setLocationFilter('');
     setArchiveFilter('active');
     setPage(1);
@@ -433,14 +429,6 @@ export default function SuppliersPage() {
                   )}
                 </div>
                 <select
-                  value={categoryFilter}
-                  onChange={(e) => setCategoryFilter(e.target.value)}
-                  className="text-sm border border-slate-200 rounded-lg px-3 py-2 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                >
-                  <option value="">All categories</option>
-                  {supplierCategories.map(category => <option key={category} value={category}>{category}</option>)}
-                </select>
-                <select
                   value={locationFilter}
                   onChange={(e) => setLocationFilter(e.target.value)}
                   className="text-sm border border-slate-200 rounded-lg px-3 py-2 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -501,7 +489,6 @@ export default function SuppliersPage() {
                 <thead>
                   <tr className="bg-slate-50 text-left border-b border-slate-100">
                     <ColumnHeader label="Supplier Name" sortKey="name" sort={sort} onSort={setSort} />
-                    <ColumnHeader label="Category" sortKey="category" sort={sort} onSort={setSort} filterType="select" filterOptions={supplierCategories.map(c => ({ label: c, value: c }))} filterValue={categoryFilter} onFilterChange={setCategoryFilter} />
                     <ColumnHeader label="Contact" sortKey="contact_name" sort={sort} onSort={setSort} />
                     <ColumnHeader label="Address" sortKey="city" sort={sort} onSort={setSort} />
                     <ColumnHeader label="Notes" sortKey="notes" sort={sort} onSort={setSort} />
@@ -517,7 +504,7 @@ export default function SuppliersPage() {
                       ? (
                         items.length === 0 ? (
                           <EmptyStateRow
-                            colSpan={canWrite ? 6 : 5}
+                            colSpan={canWrite ? 5 : 4}
                             icon={Building2}
                             title="No suppliers registered"
                             description="There are no suppliers currently in your database."
@@ -530,7 +517,7 @@ export default function SuppliersPage() {
                           />
                         ) : (
                           <EmptyStateRow
-                            colSpan={canWrite ? 6 : 5}
+                            colSpan={canWrite ? 5 : 4}
                             icon={AlertCircle}
                             title={archiveFilter === 'archived' ? 'No archived suppliers' : 'No matching suppliers'}
                             description={
@@ -559,7 +546,6 @@ export default function SuppliersPage() {
                               )}
                             </div>
                           </td>
-                          <td className="px-4 py-3.5 text-slate-600 text-sm">{item.category || '—'}</td>
                           <td className="px-4 py-3.5 text-slate-700 text-sm">
                             {item.email && <div className="text-blue-600">{item.email}</div>}
                             {item.phone && <div className="text-slate-500 text-xs">{item.phone}</div>}

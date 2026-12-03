@@ -196,6 +196,23 @@ must remain running and AWS SES must be configured for delivery.
 Public directory: `/public/safety-health` on the frontend, without authentication.
 Public API: `GET {{baseUrl}}/api/public/safety-health`.
 Public PDF: `GET {{baseUrl}}/api/public/safety-health/:token`.
+
+#### Email a package of H&S documents (Dec 2026)
+
+**POST** `{{baseUrl}}/api/safety-health/email` — MD, Accountant and Coordinator only (guest → 403)
+**Body: form-data**
+
+| Key | Value | Type |
+|---|---|---|
+| `to` | `client@studio.com, other@studio.com` (comma/semicolon separated) | Text |
+| `cc` | optional | Text |
+| `subject` | `H&S pack` (required, max 200) | Text |
+| `message` | plain text; line breaks kept | Text |
+| `document_ids` | `["<safety_health_documents.id>", ...]` from the H&S library | Text |
+| `files` | up to 10 extra PDF / Word / JPG / PNG files (not stored) | File |
+
+**Expected — 200:** `{ "message": "Email sent", "recipients": [...], "attachments": ["Safety Management Plan.pdf", ...] }`. Replies go to the sender's own email address and the send is written to the audit log.
+**400:** no recipient, an invalid email, more than 20 recipients, missing subject, no attachment, an unknown document, a file type that isn't allowed, or attachments over 20 MB in total. **502:** the email service refused the message (reason included).
 Directory and certificate QR dialogs offer a 1024px PNG download, Copy link,
 and Share (native file/link sharing where supported, copy-link fallback otherwise).
 
@@ -873,6 +890,8 @@ if (r.id) pm.environment.set("docId", r.id);
 }
 ```
 > An empty `primary_phone` / `secondary_phone` clears it (stored as NULL).
+
+> **VAT (Dec 2026):** a crew member is VAT registered when `employment_status` is `self_employed` **and** `vat_registration_number` is filled in; their timesheets then add 20% VAT and pay runs pay the total including VAT. When either field changes the VAT status, the response includes `vat_timesheets_updated` — the number of this person's open (not finalised) timesheets whose VAT was re-applied. Finalised timesheets and processed pay runs keep the amounts already agreed.
 
 ---
 

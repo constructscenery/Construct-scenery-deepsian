@@ -13,6 +13,9 @@ const ENCRYPTED_FIELDS = new Set([
 const optText = v => (v === undefined ? undefined : (v === null || String(v).trim() === '' ? null : String(v).trim()));
 const DOC_LABEL_MAX = 100;
 
+// Same VAT rule as timesheetCalc.computeTotals: 20% only for self-employed crew with a VAT number.
+const isVatRegistered = m => m?.employment_status === 'self_employed' && !!m?.vat_registration_number;
+
 function encryptCrewFields(data) {
   const out = { ...data };
   for (const field of ENCRYPTED_FIELDS) {
@@ -321,11 +324,49 @@ const updateCrewMember = async (req, res) => {
   const values    = Object.values(encryptedUpdates);
   const setClause = fields.map((f, i) => `${f} = $${i + 1}`).join(', ');
 
+  const updateSql = `UPDATE crew_members SET ${setClause} WHERE id = $${fields.length + 1} RETURNING *`;
+
+  // VAT follows the crew record (self-employed + VAT Reg. Number ⇒ 20%, see timesheetCalc.computeTotals).
+  // When that changes, re-apply VAT to this person's open timesheets so they and the next pay run show it.
+  if ('employment_status' in updates || 'vat_registration_number' in updates) {
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      const { rows: [before] } = await client.query(
+        'SELECT employment_status, vat_registration_number FROM crew_members WHERE id = $1 FOR UPDATE', [req.params.id]
+      );
+      const { rows } = await client.query(updateSql, [...values, req.params.id]);
+      if (!before || !rows[0]) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ error: 'Crew member not found' });
+      }
+      let vatTimesheetsUpdated = 0;
+      if (isVatRegistered(before) !== isVatRegistered(rows[0])) {
+        // Finalised timesheets (and so pay runs) keep what was agreed. TimesheetStatus.FINALISED / DISTRIBUTED
+        const { rows: changed } = await client.query(
+          `UPDATE timesheets
+              SET vat         = CASE WHEN $2::boolean THEN gross_total * 0.20 ELSE 0 END,
+                  grand_total = gross_total + CASE WHEN $2::boolean THEN gross_total * 0.20 ELSE 0 END,
+                  amended_at  = CASE WHEN status = 'distributed' THEN NOW() ELSE amended_at END
+            WHERE crew_member_id = $1 AND status <> 'finalised' AND gross_total IS NOT NULL
+            RETURNING id`,
+          [req.params.id, isVatRegistered(rows[0])]
+        );
+        vatTimesheetsUpdated = changed.length;
+      }
+      await client.query('COMMIT');
+      return res.json({ ...decryptCrewMember(rows[0]), vat_timesheets_updated: vatTimesheetsUpdated });
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.error('updateCrewMember:', err);
+      return res.status(500).json({ error: err.message });
+    } finally {
+      client.release();
+    }
+  }
+
   try {
-    const { rows } = await db.query(
-      `UPDATE crew_members SET ${setClause} WHERE id = $${fields.length + 1} RETURNING *`,
-      [...values, req.params.id]
-    );
+    const { rows } = await db.query(updateSql, [...values, req.params.id]);
     if (!rows[0]) return res.status(404).json({ error: 'Crew member not found' });
     res.json(decryptCrewMember(rows[0]));
   } catch (err) {
