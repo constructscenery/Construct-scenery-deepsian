@@ -2,6 +2,7 @@ const db = require('../config/db');
 const { encrypt, decrypt } = require('../config/crypto');
 const { recordWeeklyLabour } = require('../services/labourCostService');
 const { logAudit } = require('../services/auditService');
+const { sortCrew } = require('../services/crewOrder');
 
 // Derive a short production code from the production name.
 // Takes the first letter of each word, uppercase, max 4 chars.
@@ -58,9 +59,10 @@ const getPayRunPreview = async (req, res) => {
     return res.status(400).json({ error: 'production_id and week_ending_date are required' });
 
   try {
-    const { rows: timesheets } = await db.query(
+    const { rows: unsorted } = await db.query(
       `SELECT t.id, t.grand_total, t.week_ending_date,
               cm.first_name, cm.last_name, cm.crew_number, cm.employment_status,
+              cm.crew_trade, cm.crew_rank,
               cm.paye_withholding_rate,
               cm.sort_code, cm.account_number, cm.account_name,
               p.name AS prod_name
@@ -73,6 +75,7 @@ const getPayRunPreview = async (req, res) => {
        ORDER BY cm.last_name, cm.first_name`,
       [production_id, week_ending_date]
     );
+    const timesheets = sortCrew(unsorted); // same order as verification pack + CSV
 
     if (!timesheets.length)
       return res.status(404).json({ error: 'No finalised timesheets found for this week' });
@@ -256,7 +259,7 @@ const createPayRun = async (req, res) => {
     await client.query('COMMIT');
 
     const { rows: itemsResult } = await db.query(
-      `SELECT pri.*, cm.first_name, cm.last_name, cm.crew_number
+      `SELECT pri.*, cm.first_name, cm.last_name, cm.crew_number, cm.crew_trade, cm.crew_rank
        FROM pay_run_items pri
        JOIN crew_members cm ON pri.crew_member_id = cm.id
        WHERE pri.pay_run_id = $1`,
@@ -264,7 +267,7 @@ const createPayRun = async (req, res) => {
     );
 
     // Decrypt bank details in response items
-    const decryptedItems = itemsResult.map(item => ({
+    const decryptedItems = sortCrew(itemsResult).map(item => ({
       ...item,
       sort_code:      decrypt(item.sort_code),
       account_number: decrypt(item.account_number),
@@ -323,7 +326,7 @@ const getPayRunById = async (req, res) => {
       [req.params.id]
     );
 
-    const decryptedItems = items.map(item => ({
+    const decryptedItems = sortCrew(items).map(item => ({
       ...item,
       sort_code:      decrypt(item.sort_code),
       account_number: decrypt(item.account_number),
@@ -402,18 +405,19 @@ const exportCsv = async (req, res) => {
       `SELECT COALESCE(pri.sort_code,      cm.sort_code)      AS sort_code,
               COALESCE(pri.account_number, cm.account_number) AS account_number,
               COALESCE(pri.account_name,   cm.account_name)   AS account_name,
-              pri.net_amount, cm.crew_number
+              pri.net_amount, cm.crew_number,
+              cm.crew_trade, cm.crew_rank, cm.first_name, cm.last_name
        FROM pay_run_items pri
        JOIN crew_members cm ON pri.crew_member_id = cm.id
-       WHERE pri.pay_run_id = $1
-       ORDER BY cm.crew_number`,
+       WHERE pri.pay_run_id = $1`,
       [req.params.id]
     );
 
     const weekEnding = String(payRun.week_ending_date).split('T')[0];
 
     const header = 'Sort Code,Account Number,Account Name,Amount,Reference #';
-    const csvRows = items.map(item => [
+    // Same order as the verification pack and combined timesheet (trade → HOD/Sup → surname)
+    const csvRows = sortCrew(items).map(item => [
       decrypt(item.sort_code)      || '',
       decrypt(item.account_number) || '',
       decrypt(item.account_name)   || '',

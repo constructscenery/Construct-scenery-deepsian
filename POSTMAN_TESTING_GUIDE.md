@@ -1465,6 +1465,8 @@ if (r.pay_run && r.pay_run.id) pm.environment.set("payRunId", r.pay_run.id);
 
 > In Postman: you'll see raw CSV text. Save it and import into your bank.
 
+> **Row order** (also used by `GET /api/pay-runs/:id`, the pay run preview and both verification packs): Carpenters → Painters → Stagehands → Riggers → other trades → office roles; within a trade HOD → Supervisor → Chargehand → surname. Same layout as the combined timesheet, so the CSV can be checked line-by-line against the verification pack.
+
 ---
 
 ### 6.5 — Get All Pay Runs

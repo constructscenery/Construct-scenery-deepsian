@@ -3,6 +3,7 @@ const { sendEmail, templates }     = require('../config/email');
 const fileStorage                  = require('../services/fileStorage');
 const { generateTimesheetPdf }     = require('../services/timesheetPdfService');
 const { generateVerificationPack } = require('../services/verificationPackService');
+const { sortCrew } = require('../services/crewOrder');
 const { generateTimesheetListPdf } = require('../services/timesheetListPdfService');
 const { logAudit }                 = require('../services/auditService');
 const csvParse                     = require('csv-parse/sync');
@@ -1243,8 +1244,8 @@ const generateVerificationPackPdf = async (req, res) => {
         not_verified: notVerified.map(t => `${t.first_name} ${t.last_name}`),
       });
 
-    // Attach entries to each timesheet row
-    const withEntries = await Promise.all(timesheets.map(async ts => {
+    // Attach entries to each timesheet row (shared crew order — matches pay run CSV)
+    const withEntries = await Promise.all(sortCrew(timesheets).map(async ts => {
       const { rows: entries } = await db.query(
         'SELECT * FROM timesheet_entries WHERE timesheet_id = $1 ORDER BY date',
         [ts.id]
@@ -1567,7 +1568,7 @@ const getVerificationPack = async (req, res) => {
       [req.params.weekEndingDate, req.params.productionId]
     );
 
-    const pack = await Promise.all(rows.map(async ts => {
+    const pack = await Promise.all(sortCrew(rows).map(async ts => {
       const { rows: entries } = await db.query(
         'SELECT * FROM timesheet_entries WHERE timesheet_id = $1 ORDER BY date',
         [ts.id]

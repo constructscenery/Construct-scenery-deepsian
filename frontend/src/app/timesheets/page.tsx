@@ -7,8 +7,9 @@ import Link from 'next/link';
 import {
   ChevronLeft, ChevronRight, CheckCircle2, AlertCircle, Loader2,
   Mail, Paperclip, ShieldCheck, X, Plus, ExternalLink, UserX, Send, FileText,
-  ChevronDown, Download, Search, Trash2, FileUp, FileSpreadsheet, CheckSquare, Printer,
+  ChevronDown, Download, Search, Trash2, FileUp, FileSpreadsheet, CheckSquare, Printer, Copy, Users,
 } from 'lucide-react';
+import { buildCrewSplit, crewSplitText } from '@/lib/crewOrder';
 import { printPdfBlob, printOutcomeMessage } from '@/lib/printPdf';
 import TimesheetImportModal from './TimesheetImportModal';
 import SendTimesheetsChecklistModal from './SendTimesheetsChecklistModal';
@@ -95,7 +96,17 @@ const attachInvoice = (id: string, formData: FormData) =>
       Authorization: `Bearer ${localStorage.getItem('cs_token')}`,
     },
     body: formData,
-  }).then(r => r.json());
+  }).then(async r => {
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || `Upload failed (${r.status})`);
+    return data;
+  });
+
+// Same types/size the Attach Invoice dialog accepts
+const INVOICE_EXT = /\.(pdf|jpe?g|png)$/i;
+const INVOICE_MAX_BYTES = 25 * 1024 * 1024;
+const canAttachInvoice = (status: string) => status === 'distributed' || status === 'amendment_requested';
+const isFileDrag = (e: React.DragEvent) => Array.from(e.dataTransfer.types).includes('Files');
 
 const chaseInvoices = (production_id: string, week_ending_date: string) =>
   fetch('/api/timesheets/chase-invoices', {
@@ -873,6 +884,9 @@ export default function TimesheetsPage() {
   const [chasing, setChasing]       = useState(false);
   const [chaseMsg, setChaseMsg]     = useState('');
   const [attachModal, setAttachModal] = useState<{ id: string; name: string } | null>(null);
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);   // row under a dragged file
+  const [droppingId, setDroppingId]     = useState<string | null>(null);   // row whose dropped invoice is uploading
+  const [splitCopied, setSplitCopied]   = useState(false);
   const [bulkSending, setBulkSending] = useState(false);
   const [bulkMsg, setBulkMsg]         = useState('');
   const [packGenerating, setPackGenerating] = useState(false);
@@ -1165,6 +1179,41 @@ export default function TimesheetsPage() {
   // Draft total — same net (pre-VAT) basis as Total Net, for timesheets not yet sent
   const draftSheets = sheets.filter(s => s.status === 'draft'); // TimesheetStatus.DRAFT
   const totalDraft  = draftSheets.reduce((acc, s) => acc + (s.gross_total ? parseFloat(s.gross_total) : (s.grand_total ? parseFloat(s.grand_total) : 0)), 0);
+  // Weekly crew split ("20 CARP – P STEWART, …") — whole week, ignores table filters
+  const crewSplit = buildCrewSplit(sheets);
+  const weekEndingLabel = weekEnding.toLocaleDateString('en-GB');
+
+  const copyCrewSplit = async () => {
+    try {
+      await navigator.clipboard.writeText(crewSplitText(crewSplit, weekEndingLabel));
+      setSplitCopied(true);
+      setTimeout(() => setSplitCopied(false), 2000);
+    } catch {
+      alert('Could not copy — your browser blocked clipboard access.');
+    }
+  };
+
+  // Drag & drop an invoice straight onto a crew member's row (same rules as "Attach Invoice")
+  const handleRowDrop = async (e: React.DragEvent, ts: Timesheet, name: string) => {
+    e.preventDefault();
+    setDropTargetId(null);
+    const file = e.dataTransfer.files[0];
+    if (!file || droppingId) return;
+    if (!INVOICE_EXT.test(file.name)) { alert('Invoices must be PDF, JPG or PNG.'); return; }
+    if (file.size > INVOICE_MAX_BYTES) { alert('Invoice is over 25 MB.'); return; }
+    if (hasInvoice(ts) && !confirm(`Replace the invoice already attached for ${name}?`)) return;
+    setDroppingId(ts.id);
+    try {
+      const fd = new FormData();
+      fd.append('invoice', file);
+      await attachInvoice(ts.id, fd);
+      await loadSheets();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Upload failed');
+    } finally {
+      setDroppingId(null);
+    }
+  };
 
   const toggleRow = (id: string) => {
     setExpandedRows(prev => {
@@ -1737,8 +1786,39 @@ export default function TimesheetsPage() {
           ))}
         </div>
 
-        {/* Timesheet table */}
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        {/* Weekly crew split */}
+        {!loading && crewSplit.total > 0 && (
+          <div className="bg-white rounded-xl border border-slate-200 px-5 py-4 shadow-sm">
+            <div className="flex items-center justify-between gap-3 mb-2">
+              <p className="text-slate-800 text-sm font-semibold flex items-center gap-2">
+                <Users size={15} className="text-slate-400" />
+                Crew to pay W/E {weekEndingLabel} — total {crewSplit.total}
+              </p>
+              <button
+                type="button"
+                onClick={copyCrewSplit}
+                className="flex items-center gap-1.5 text-xs text-slate-600 border border-slate-200 rounded-lg px-2.5 py-1.5 hover:bg-slate-50 transition-colors"
+              >
+                {splitCopied ? <CheckCircle2 size={13} className="text-green-500" /> : <Copy size={13} />}
+                {splitCopied ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+            <ul className="space-y-1 text-xs text-slate-600">
+              {crewSplit.groups.map(g => (
+                <li key={g.label}>
+                  <span className="font-semibold text-slate-800">{g.names.length} {g.label}</span> – {g.names.join(', ')}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {/* Timesheet table — a file dropped anywhere but an eligible row is refused, so the browser never navigates away */}
+        <div
+          className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden"
+          onDragOver={e => { if (isFileDrag(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'none'; } }}
+          onDrop={e => { if (isFileDrag(e)) e.preventDefault(); }}
+        >
           <div className="px-5 py-3 border-b border-slate-100 space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-slate-900 font-semibold text-sm">
@@ -1999,7 +2079,15 @@ export default function TimesheetsPage() {
 
                     return (
                       <Fragment key={ts.id}>
-                        <tr className={`hover:bg-slate-50/50 transition-colors ${selectedIds.has(ts.id) ? 'bg-blue-50/30' : ''}`}>
+                        <tr
+                          className={`hover:bg-slate-50/50 transition-colors ${selectedIds.has(ts.id) ? 'bg-blue-50/30' : ''} ${dropTargetId === ts.id ? 'outline outline-2 -outline-offset-2 outline-blue-400 bg-blue-50/60' : ''}`}
+                          {...(canAct && canAttachInvoice(ts.status) ? {
+                            title: 'Drop an invoice file on this row to attach it',
+                            onDragOver: (e: React.DragEvent) => { if (!isFileDrag(e)) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; if (dropTargetId !== ts.id) setDropTargetId(ts.id); },
+                            onDragLeave: (e: React.DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropTargetId(null); },
+                            onDrop: (e: React.DragEvent) => handleRowDrop(e, ts, fullName),
+                          } : {})}
+                        >
                           {canAct && (
                             <td className="w-8 px-2 py-2.5 text-center" onClick={e => e.stopPropagation()}>
                               <input
@@ -2060,7 +2148,9 @@ export default function TimesheetsPage() {
                             </p>
                           </td>
                           <td className="w-14 px-1.5 py-2.5 text-center">
-                            {invoiced
+                            {droppingId === ts.id
+                              ? <Loader2 size={15} className="animate-spin text-blue-600 mx-auto" aria-label="Uploading invoice" />
+                              : invoiced
                               ? <CheckCircle2 size={15} className="text-green-500 mx-auto" />
                               : ts.invoice_override_reason
                                 ? <span title={`Verified without invoice: ${ts.invoice_override_reason}`} className="inline-flex"><ShieldCheck size={15} className="text-amber-500 mx-auto" aria-label="Verified without invoice" /></span>

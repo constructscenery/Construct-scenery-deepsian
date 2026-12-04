@@ -27,6 +27,7 @@ const http                                = require('http');
 const A4 = [595.28, 841.89]; // points
 
 const fileStorage = require('./fileStorage');
+const { sortCrew } = require('./crewOrder');
 
 // Fetch an invoice file — handles S3 URLs using fileStorage
 const readUploadedFile = async (url) => {
@@ -90,11 +91,8 @@ const generateVerificationPack = async (timesheets, productionName) => {
   let timesheetPageCount = 0;
   let invoicePageCount   = 0;
 
-  // Alphabetical by last name, then first name
-  const sorted = [...timesheets].sort((a, b) =>
-    (a.last_name || '').localeCompare(b.last_name || '') ||
-    (a.first_name || '').localeCompare(b.first_name || '')
-  );
+  // Shared crew order (trade → HOD/Supervisor/Chargehand → surname) — same as pay run CSV
+  const sorted = sortCrew(timesheets);
 
   for (const ts of sorted) {
     // ── 1. Timesheet pages ────────────────────────────────────────────────────
