@@ -14,12 +14,12 @@ type ProductionOption = { production_id: string; production_name: string };
 const signed = (n: number) => (n > 0 ? `+${n}` : String(n));
 const shortDate = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 
-export default function WorkforceComparison({ week, productions = [] }: { week: string; productions?: ProductionOption[] }) {
+export default function WorkforceComparison({ week, productions = [], refreshKey = 0 }: { week: string; productions?: ProductionOption[]; refreshKey?: number }) {
   // The picked production is kept even when the chosen week has no timesheets for it.
   const [picked, setPicked] = useState<ProductionOption | null>(null);
   const [result, setResult] = useState<{ key: string; weeks?: WorkforceWeek[]; error?: boolean } | null>(null);
   const production = picked?.production_id ?? '';
-  const key = `${week}|${production}`;
+  const key = `${week}|${production}|${refreshKey}`;
 
   useEffect(() => {
     if (!week) return;

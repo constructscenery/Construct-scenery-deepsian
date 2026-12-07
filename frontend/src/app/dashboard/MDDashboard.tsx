@@ -16,7 +16,7 @@ import {
 } from '@/lib/api';
 import {
   TrendingUp, TrendingDown, Users, ShoppingCart, AlertCircle,
-  CheckCircle2, Clock, Clapperboard, ArrowUpRight, Banknote,
+  CheckCircle2, Clock, Clapperboard, ArrowUpRight, Banknote, RefreshCw,
 } from 'lucide-react';
 
 const fmt = (n: number) =>
@@ -81,6 +81,11 @@ export default function MDDashboard() {
   // '' = follow the latest week whose timesheets have been sent out (resolved by the server)
   const [weekEnding, setWeekEnding]       = useState('');
   const loading = staticLoading || weekLoading;
+  // DASH-03: Refresh re-reads everything without blanking the screen; a failed refresh keeps the
+  // last figures on screen and says so.
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [refreshing, setRefreshing]   = useState(false);
+  const [stale, setStale]             = useState(false);
 
   const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -100,7 +105,7 @@ export default function MDDashboard() {
       dashboardNewApi.forecastVariance().then(setVariance),
       dashboardNewApi.weeklyPL().then(setWeeklyPL),
     ]).finally(() => setStaticLoading(false));
-  }, []);
+  }, [refreshTick]);
 
   // Everything for the selected week ending
   useEffect(() => {
@@ -111,9 +116,15 @@ export default function MDDashboard() {
       dashboardNewApi.labourCosts(week).then(v => { if (active) setLabour(v); }),
       dashboardNewApi.crewHeadcount(week).then(v => { if (active) setCrew(v); }),
       dashboardNewApi.poSpend(week).then(v => { if (active) setPoSpend(v); }),
-    ]).finally(() => { if (active) setWeekLoading(false); });
+    ]).then(results => { if (active) setStale(results[0].status === 'rejected'); })
+      .finally(() => { if (active) { setWeekLoading(false); setRefreshing(false); } });
     return () => { active = false; };
-  }, [weekEnding]);
+  }, [weekEnding, refreshTick]);
+
+  const refresh = () => { setRefreshing(true); setRefreshTick(t => t + 1); };
+  const updatedAt = data?.generated_at
+    ? new Date(data.generated_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+    : null;
 
   const changeWeek = (value: string) => {
     if (value === weekEnding) return;
@@ -142,7 +153,7 @@ export default function MDDashboard() {
 
         {/* Week selector */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-slate-500 text-xs">
+          <p className="hidden md:block text-slate-500 text-xs">
             Crew, labour and PO spend are for the selected week (Mon–Sun). By default the dashboard follows the latest week whose timesheets have been sent out, and moves on automatically when the next week is distributed.
           </p>
           <label className="flex items-center gap-2 bg-white border border-slate-200 rounded-lg px-3 py-2 shadow-sm text-sm text-slate-600">
@@ -158,6 +169,18 @@ export default function MDDashboard() {
               ))}
             </select>
           </label>
+        </div>
+        {/* Last updated + Refresh (DASH-03) */}
+        <div className="flex items-center justify-between gap-3 -mt-1 md:-mt-3">
+          <p role="status" className={`text-xs ${stale ? 'text-amber-700' : 'text-slate-500'}`}>
+            {stale
+              ? `Couldn't refresh — showing figures from ${updatedAt ?? 'the last load'}`
+              : updatedAt ? `Last updated ${updatedAt}` : 'Loading…'}
+          </p>
+          <button type="button" onClick={refresh} disabled={refreshing || loading}
+            className="flex items-center gap-1.5 text-xs font-medium text-blue-600 hover:underline disabled:opacity-50 px-3 py-3 -my-3 -mr-3">
+            <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} /> Refresh
+          </button>
         </div>
         {/* ── Stat Cards ──────────────────────────────────────────────────────── */}
         <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
@@ -178,14 +201,13 @@ export default function MDDashboard() {
         </div>
 
         {/* Warren's V2: workforce comparison, management finance and action centre (MD only) */}
+        {/* Phone: what needs attention first, then production financials, then the workforce chart. */}
         {isMD && (
-          <>
-            <WorkforceComparison week={shownWeek || ''} productions={crew?.breakdown ?? []} />
-            <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 md:gap-6">
-              <div className="xl:col-span-2"><ManagementFinance /></div>
-              <ManagementActions data={data} variance={variance} />
-            </div>
-          </>
+          <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 md:gap-6">
+            <div className="order-3 xl:order-1 xl:col-span-3"><WorkforceComparison week={shownWeek || ''} productions={crew?.breakdown ?? []} refreshKey={refreshTick} /></div>
+            <div className="order-2 xl:col-span-2"><ManagementFinance key={refreshTick} /></div>
+            <div className="order-1 xl:order-3"><ManagementActions data={data} variance={variance} /></div>
+          </div>
         )}
 
         {/* Public contact-card link to share (same card as the email signature) */}
@@ -195,7 +217,7 @@ export default function MDDashboard() {
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
           {/* CS-01 — Production P&L (live, five headings). Replaces the Budget Summary card;
               /api/dashboard/cost-summary still feeds the Active Productions stat card. */}
-          <ProductionPLCard />
+          <ProductionPLCard key={refreshTick} />
 
           {/* Labour Costs for the selected week */}
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
