@@ -133,6 +133,8 @@ app.use('/api/buildings',           require('./routes/buildings'));
 app.use('/api/assets-plant',        require('./routes/assetsPlant'));
 app.use('/api/it-resources',        require('./routes/itResources'));
 app.use('/api/ladders',             require('./routes/ladders'));
+app.use('/api/scan',                require('./routes/scan'));
+app.use('/api/attendance',          require('./routes/attendance'));
 app.use('/api/containers',          require('./routes/containers'));
 app.use('/api/crew-role-contacts',  require('./routes/crewRoleContacts'));
 app.use('/api/expenditure-types',   require('./routes/expenditureTypes'));
@@ -335,6 +337,22 @@ async function start() {
       );
     `);
     console.log('✅ Schema guard: ladders table ensured');
+    // Barcode tracking + HOD logins (migrations 1796639719113/4). Columns the existing screens now read or
+    // write are ensured here so a deploy that runs before \`migration:run\` doesn't break asset/ladder/user saves.
+    await db.query(`
+      ALTER TABLE assets
+        ADD COLUMN IF NOT EXISTS barcode           TEXT,
+        ADD COLUMN IF NOT EXISTS location          TEXT,
+        ADD COLUMN IF NOT EXISTS last_service_date DATE,
+        ADD COLUMN IF NOT EXISTS image_key         TEXT,
+        ADD COLUMN IF NOT EXISTS image_name        TEXT,
+        ADD COLUMN IF NOT EXISTS image_mime_type   TEXT;
+      ALTER TABLE ladders
+        ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'in_service';
+      ALTER TABLE users
+        ADD COLUMN IF NOT EXISTS crew_member_id    UUID REFERENCES crew_members(id) ON DELETE SET NULL,
+        ADD COLUMN IF NOT EXISTS hod_production_id UUID REFERENCES productions(id)  ON DELETE SET NULL;
+    `);
   } catch (err) {
     console.error('⚠️  Schema guard failed (ladders table):', err.message);
   }

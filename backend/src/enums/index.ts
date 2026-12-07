@@ -3,6 +3,8 @@ export enum UserRole {
   CONSTRUCTION_ACCOUNTANT = 'construction_accountant',
   CONSTRUCTION_COORDINATOR = 'construction_coordinator',
   GUEST = 'guest',
+  /** Head of Department — tablet attendance for their own department on one production only. */
+  HOD = 'hod',
 }
 
 export enum FreelancerCallPriority {
@@ -281,4 +283,32 @@ export enum SalesInvoiceStatus {
   OUTSTANDING = 'outstanding',
   OVERDUE = 'overdue',
   PAID = 'paid',
+}
+
+// ─── Barcode tracking (Assets/Plant + Ladder Register) ───────────────────────
+export enum AssetCondition {
+  GOOD = 'Good',
+  FAIR = 'Fair',
+  NEEDS_REPAIR = 'Needs repair',
+  OUT_OF_SERVICE = 'Out of service',
+}
+
+export enum AssetMovementSource {
+  SCANNER = 'scanner',
+  CMS = 'cms',
+}
+
+export enum LadderStatus {
+  IN_SERVICE = 'in_service',
+  OUT_OF_SERVICE = 'out_of_service',
+}
+
+export enum LadderEventKind {
+  INSPECTION = 'inspection',
+  CLEARANCE = 'clearance',
+}
+
+export enum InspectionResult {
+  PASS = 'pass',
+  FAIL = 'fail',
 }

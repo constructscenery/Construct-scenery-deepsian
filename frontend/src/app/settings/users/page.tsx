@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import TopBar from '@/components/TopBar';
 import { useAuth } from '@/contexts/AuthContext';
-import { usersApi, type ManagedUser } from '@/lib/api';
+import { usersApi, crewApi, productionsApi, type ManagedUser, type CrewMember, type Production } from '@/lib/api';
 import {
   Plus, X, Loader2, Shield, UserX, UserCheck, Eye, EyeOff,
   KeyRound, Trash2, Copy, Check, AlertTriangle, CheckCircle2,
@@ -15,12 +15,95 @@ const ROLES = [
   { value: 'construction_accountant',  label: 'Construction Accountant' },
   { value: 'construction_coordinator', label: 'Construction Coordinator' },
   { value: 'guest',                    label: 'Guest (Read Only)' },
+  { value: 'hod',                      label: 'HOD (Tablet attendance only)' },
 ];
 
 const roleLabel = (role: string) => ROLES.find(r => r.value === role)?.label ?? role;
 
 const inputCls =
   'w-full border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-800 placeholder-slate-400 outline-none focus:ring-2 focus:ring-blue-500';
+
+// ─── HOD link: their crew record (department) + the one production they record ─
+
+type HodLink = { crew_member_id: string; hod_production_id: string };
+
+function HodLinkFields({ value, onChange }: { value: HodLink; onChange: (v: HodLink) => void }) {
+  const [crew, setCrew] = useState<CrewMember[] | null>(null);
+  const [productions, setProductions] = useState<Production[]>([]);
+  const [filter, setFilter] = useState('');
+  useEffect(() => {
+    crewApi.list().then(setCrew).catch(() => setCrew([]));
+    productionsApi.list().then(list => setProductions(list.filter(p => p.status !== 'archived'))).catch(() => {});
+  }, []);
+  const f = filter.trim().toLowerCase();
+  const options = (crew ?? [])
+    .filter(c => c.crew_trade && (!f || `${c.first_name} ${c.last_name} ${c.crew_number} ${c.crew_trade}`.toLowerCase().includes(f) || c.id === value.crew_member_id))
+    .sort((a, b) => Number((b.crew_rank || '') === 'HOD') - Number((a.crew_rank || '') === 'HOD') || `${a.first_name} ${a.last_name}`.localeCompare(`${b.first_name} ${b.last_name}`));
+  return (
+    <div className="space-y-3 rounded-xl border border-blue-100 bg-blue-50/50 p-3">
+      <p className="text-xs text-slate-600">An HOD only sees the attendance screen for <strong>their own department</strong> (from their crew record) on <strong>one production</strong>.</p>
+      <div>
+        <label className="block text-xs font-medium text-slate-600 mb-1">Their crew record</label>
+        <input className={inputCls + ' mb-1'} placeholder="Filter by name, number or trade…" value={filter} onChange={e => setFilter(e.target.value)} />
+        <select className={inputCls + ' bg-white'} required value={value.crew_member_id} onChange={e => onChange({ ...value, crew_member_id: e.target.value })}>
+          <option value="">{crew === null ? 'Loading crew…' : 'Select the HOD…'}</option>
+          {options.slice(0, 300).map(c => (
+            <option key={c.id} value={c.id}>{c.first_name} {c.last_name} — {c.crew_trade}{c.crew_rank ? ` (${c.crew_rank})` : ''} · {c.crew_number}</option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <label className="block text-xs font-medium text-slate-600 mb-1">Production</label>
+        <select className={inputCls + ' bg-white'} required value={value.hod_production_id} onChange={e => onChange({ ...value, hod_production_id: e.target.value })}>
+          <option value="">Select the production…</option>
+          {productions.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+      </div>
+    </div>
+  );
+}
+
+function HodLinkModal({ user, onClose, onSaved }: { user: ManagedUser; onClose: () => void; onSaved: () => void }) {
+  const [link, setLink] = useState<HodLink>({ crew_member_id: user.crew_member_id || '', hod_production_id: user.hod_production_id || '' });
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!link.crew_member_id || !link.hod_production_id) { setError('Choose the crew record and the production.'); return; }
+    setSaving(true); setError('');
+    try {
+      await usersApi.update(user.id, { role: 'hod', ...link });
+      onSaved();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to save');
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50">
+          <div>
+            <h2 className="text-slate-900 font-semibold text-lg">HOD setup — {user.full_name}</h2>
+            <p className="text-slate-500 text-xs mt-0.5">Link the login to their crew record and production</p>
+          </div>
+          <button onClick={onClose} className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-200 transition-colors"><X size={18} /></button>
+        </div>
+        <form onSubmit={submit} className="px-6 py-5 space-y-4">
+          {error && <p className="text-red-600 text-sm bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
+          <HodLinkFields value={link} onChange={setLink} />
+          <div className="flex justify-end gap-3 pt-2">
+            <button type="button" onClick={onClose} className="px-4 py-2 text-sm text-slate-600 hover:text-slate-800 font-medium">Cancel</button>
+            <button type="submit" disabled={saving} className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white text-sm font-semibold rounded-xl hover:bg-blue-700 shadow-sm transition-all disabled:opacity-60">
+              {saving && <Loader2 size={14} className="animate-spin" />} Save
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
 
 // ─── New User Modal ────────────────────────────────────────────────────────────
 
@@ -32,15 +115,17 @@ function NewUserModal({ onClose, onCreated }: { onClose: () => void; onCreated: 
   const [showPass, setShowPass] = useState(false);
   const [error, setError]       = useState('');
   const [saving, setSaving]     = useState(false);
+  const [hodLink, setHodLink]   = useState<HodLink>({ crew_member_id: '', hod_production_id: '' });
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     if (!role) { setError('Please select a role.'); return; }
+    if (role === 'hod' && (!hodLink.crew_member_id || !hodLink.hod_production_id)) { setError("Choose the HOD's crew record and production."); return; }
     if (password.length < 8) { setError('Password must be at least 8 characters.'); return; }
     setSaving(true);
     try {
-      await usersApi.create({ email, password, full_name: fullName, role });
+      await usersApi.create({ email, password, full_name: fullName, role, ...(role === 'hod' ? hodLink : {}) });
       onCreated();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to create account');
@@ -99,6 +184,7 @@ function NewUserModal({ onClose, onCreated }: { onClose: () => void; onCreated: 
               ))}
             </select>
           </div>
+          {role === 'hod' && <HodLinkFields value={hodLink} onChange={setHodLink} />}
           <div className="flex justify-end gap-3 pt-2">
             <button type="button" onClick={onClose} className="px-4 py-2 text-sm text-slate-600 hover:text-slate-800 font-medium">Cancel</button>
             <button type="submit" disabled={saving} className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white text-sm font-semibold rounded-xl hover:bg-blue-700 shadow-sm transition-all disabled:opacity-60">
@@ -309,7 +395,10 @@ export default function UsersAdminPage() {
 
   useEffect(() => { load(); }, [load]);
 
+  const [hodSetup, setHodSetup] = useState<ManagedUser | null>(null);
+
   const handleRoleChange = async (u: ManagedUser, role: string) => {
+    if (role === 'hod') { setHodSetup(u); return; } // needs a crew record + production first
     setUpdatingId(u.id);
     try {
       await usersApi.update(u.id, { role });
@@ -349,6 +438,10 @@ export default function UsersAdminPage() {
 
   return (
     <>
+      {hodSetup && (
+        <HodLinkModal user={hodSetup} onClose={() => setHodSetup(null)} onSaved={() => { setHodSetup(null); load(); }} />
+      )}
+
       {showNew && (
         <NewUserModal
           onClose={() => setShowNew(false)}
@@ -479,6 +572,14 @@ export default function UsersAdminPage() {
                               </option>
                             ))}
                           </select>
+                          {u.role === 'hod' && (
+                            <p className="text-xs text-slate-500 mt-1">
+                              {u.hod_crew_name && u.hod_production_name
+                                ? <>{u.hod_department} · {u.hod_production_name}</>
+                                : <span className="text-amber-700 font-semibold">Not set up</span>}{' '}
+                              <button type="button" onClick={() => setHodSetup(u)} className="text-blue-600 hover:underline">Change</button>
+                            </p>
+                          )}
                         </td>
 
                         {/* Status */}

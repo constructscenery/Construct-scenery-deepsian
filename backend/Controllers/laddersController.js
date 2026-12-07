@@ -1,5 +1,6 @@
 const db = require('../config/db');
 const { logAudit } = require('../services/auditService');
+const { MAX_BARCODE, UUID_RE, cleanBarcode, findBarcodeOwner, barcodeTakenMessage } = require('../services/barcodes');
 
 // Helper: compute reminder status based on next_inspection_due and reminder_days
 const computeReminderStatus = (nextDue, reminderDays = 14) => {
@@ -128,6 +129,9 @@ const createLadder = async (req, res) => {
   if (!inspection_date) {
     return res.status(400).json({ error: 'Inspection date is required' });
   }
+  if (cleanBarcode(barcode).length > MAX_BARCODE) {
+    return res.status(400).json({ error: `Barcode must be ${MAX_BARCODE} characters or fewer` });
+  }
 
   // Calculate default next inspection due (+6 months) if not supplied
   let nextDue = next_inspection_due;
@@ -138,6 +142,8 @@ const createLadder = async (req, res) => {
   }
 
   try {
+    const owner = await findBarcodeOwner(db, barcode);
+    if (owner) return res.status(409).json({ error: barcodeTakenMessage(cleanBarcode(barcode), owner) });
     const { rows } = await db.query(
       `INSERT INTO ladders (
         barcode, ladder_type, inspection_date, condition, next_inspection_due,
@@ -191,6 +197,18 @@ const updateLadder = async (req, res) => {
   }
 
   try {
+    if (updates.barcode !== undefined) {
+      const code = cleanBarcode(updates.barcode);
+      if (!code) return res.status(400).json({ error: 'Ladder barcode / ID is required' });
+      if (code.length > MAX_BARCODE) return res.status(400).json({ error: `Barcode must be ${MAX_BARCODE} characters or fewer` });
+      const { rows: [cur] } = await db.query('SELECT barcode FROM ladders WHERE id = $1', [id]);
+      if (!cur) return res.status(404).json({ error: 'Ladder not found' });
+      if (cleanBarcode(cur.barcode).toUpperCase() !== code.toUpperCase()) {
+        const owner = await findBarcodeOwner(db, code, { ladderId: id });
+        if (owner) return res.status(409).json({ error: barcodeTakenMessage(code, owner) });
+      }
+      updates.barcode = code;
+    }
     const fields = Object.keys(updates);
     const values = Object.values(updates);
     const setClause = fields.map((f, i) => `${f} = $${i + 1}`).join(', ');
@@ -270,7 +288,130 @@ const restoreLadder = async (req, res) => {
   }
 };
 
+// ─── Inspections & clearance (barcode spec, 3 Dec 2026) ─────────────────────
+// A failed inspection saves the result AND marks the ladder Out of service in one transaction.
+// A later pass never clears it; only a separate clearance event does (POST /:id/clear).
+// request_id (UUID) makes retries / double taps return the original event instead of a second one.
+const loadEventByRequest = async (client, requestId) =>
+  (await client.query('SELECT * FROM ladder_events WHERE request_id = $1', [requestId])).rows[0] || null;
+
+async function recordLadderEvent(req, res, kind) {
+  const { id } = req.params;
+  const body = req.body || {};
+  const requestId = body.request_id;
+  if (!UUID_RE.test(String(id))) return res.status(400).json({ error: 'Invalid ladder id' });
+  if (!UUID_RE.test(String(requestId || ''))) return res.status(400).json({ error: 'request_id (UUID) is required' });
+  const notes = String(body.notes ?? body.reason ?? '').trim();
+  if (notes.length > 2000) return res.status(400).json({ error: 'Notes must be 2000 characters or fewer' });
+
+  let result = null;
+  let nextDue = null;
+  if (kind === 'inspection') { // LadderEventKind.INSPECTION
+    result = body.result;
+    if (!['pass', 'fail'].includes(result)) return res.status(400).json({ error: 'result must be pass or fail' }); // InspectionResult
+    if (result === 'fail' && !notes) return res.status(400).json({ error: 'Describe the defect for a failed inspection' });
+    if (body.next_inspection_due) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(body.next_inspection_due))) return res.status(400).json({ error: 'next_inspection_due must be YYYY-MM-DD' });
+      nextDue = body.next_inspection_due;
+    }
+  } else if (!notes) {
+    return res.status(400).json({ error: 'Give the reason for returning the ladder to service' });
+  }
+
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    // Lock the ladder FIRST so a retry racing the original save waits, then sees it as a replay.
+    await client.query('SELECT id FROM ladders WHERE id = $1 FOR UPDATE', [id]);
+    const replay = await loadEventByRequest(client, requestId);
+    if (replay) {
+      await client.query('ROLLBACK');
+      if (replay.ladder_id !== id || replay.kind !== kind) return res.status(409).json({ error: 'request_id was already used for another action' });
+      const { rows: [ladder] } = await db.query('SELECT * FROM ladders WHERE id = $1', [id]);
+      return res.json({ event: replay, ladder: ladder ? { ...ladder, reminder: computeReminderStatus(ladder.next_inspection_due, ladder.reminder_days || 14) } : null, replayed: true });
+    }
+    const { rows: [ladder] } = await client.query('SELECT * FROM ladders WHERE id = $1 FOR UPDATE', [id]);
+    if (!ladder) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Ladder not found' }); }
+    if (ladder.is_archived) { await client.query('ROLLBACK'); return res.status(400).json({ error: 'This ladder is archived' }); }
+
+    if (kind === 'clearance') { // LadderEventKind.CLEARANCE
+      if (ladder.status !== 'out_of_service') { // LadderStatus.OUT_OF_SERVICE
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'This ladder is already in service' });
+      }
+      const { rows: [last] } = await client.query(
+        `SELECT result FROM ladder_events WHERE ladder_id = $1 AND kind = 'inspection' ORDER BY recorded_at DESC, id DESC LIMIT 1`, [id]);
+      if (!last || last.result !== 'pass') {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'Record a passing inspection after the repair before returning it to service', code: 'PASS_REQUIRED' });
+      }
+    }
+
+    const { rows: [event] } = await client.query(
+      `INSERT INTO ladder_events (ladder_id, kind, result, notes, next_inspection_due, recorded_by, recorded_by_name, request_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+      [id, kind, result, notes || null, nextDue, req.user?.id || null, req.user?.full_name || null, requestId]
+    );
+    const { rows: [updated] } = kind === 'inspection'
+      ? await client.query(
+          `UPDATE ladders SET inspection_date = CURRENT_DATE,
+                  inspector_name = COALESCE($2, inspector_name),
+                  next_inspection_due = COALESCE($3::date, next_inspection_due),
+                  status = CASE WHEN $4 = 'fail' THEN 'out_of_service' ELSE status END,
+                  updated_at = NOW()
+            WHERE id = $1 RETURNING *`,
+          [id, req.user?.full_name || null, nextDue, result])
+      : await client.query(`UPDATE ladders SET status = 'in_service', updated_at = NOW() WHERE id = $1 RETURNING *`, [id]);
+    await client.query('COMMIT');
+
+    logAudit({
+      userId: req.user?.id, userName: req.user?.full_name, userRole: req.user?.role,
+      category: 'safety_document',
+      action: kind === 'inspection' ? `ladder_inspection_${result}` : 'ladder_returned_to_service',
+      entityType: 'ladder', entityId: id,
+      details: kind === 'inspection'
+        ? `Ladder ${ladder.barcode} inspection: ${result.toUpperCase()}${result === 'fail' ? ' — marked Out of service' : ''}`
+        : `Ladder ${ladder.barcode} returned to service: ${notes}`,
+      metadata: { barcode: ladder.barcode, event_id: event.id },
+    }).catch(() => {});
+
+    res.status(201).json({ event, ladder: { ...updated, reminder: computeReminderStatus(updated.next_inspection_due, updated.reminder_days || 14) }, replayed: false });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    if (err.code === '23505') {
+      const replay = await loadEventByRequest(db, requestId);
+      if (replay) return res.json({ event: replay, replayed: true });
+    }
+    console.error('recordLadderEvent error:', err);
+    res.status(500).json({ error: 'Not saved. Check the connection and try again.' });
+  } finally {
+    client.release();
+  }
+}
+
+// POST /api/ladders/:id/inspections — { result: 'pass'|'fail', notes, next_inspection_due, request_id }
+const recordInspection = (req, res) => recordLadderEvent(req, res, 'inspection');
+// POST /api/ladders/:id/clear — { reason, request_id } — separate clearance permission (route-level role gate)
+const returnToService = (req, res) => recordLadderEvent(req, res, 'clearance');
+
+// GET /api/ladders/:id/events — inspection + clearance history, newest first
+const getLadderEvents = async (req, res) => {
+  if (!UUID_RE.test(String(req.params.id))) return res.status(400).json({ error: 'Invalid ladder id' });
+  try {
+    const { rows } = await db.query(
+      `SELECT id, kind, result, notes, next_inspection_due, recorded_by_name, recorded_at
+       FROM ladder_events WHERE ladder_id = $1 ORDER BY recorded_at DESC, id DESC LIMIT 200`,
+      [req.params.id]
+    );
+    res.json({ events: rows });
+  } catch (err) {
+    console.error('getLadderEvents error:', err);
+    res.status(500).json({ error: 'Unable to load inspection history' });
+  }
+};
+
 module.exports = {
+  recordInspection, returnToService, getLadderEvents, computeReminderStatus,
   getLadders,
   getLadderById,
   createLadder,

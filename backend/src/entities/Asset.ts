@@ -37,6 +37,25 @@ export class Asset {
   @Column({ type: 'text', nullable: true })
   notes: string | null;
 
+  /** Label identifier — unique across assets (case-insensitive) and checked against ladders.barcode by the API. */
+  @Column({ type: 'text', nullable: true })
+  barcode: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  location: string | null;
+
+  @Column({ name: 'last_service_date', type: 'date', nullable: true })
+  lastServiceDate: string | null;
+
+  @Column({ name: 'image_key', type: 'text', nullable: true })
+  imageKey: string | null;
+
+  @Column({ name: 'image_name', type: 'text', nullable: true })
+  imageName: string | null;
+
+  @Column({ name: 'image_mime_type', type: 'text', nullable: true })
+  imageMimeType: string | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 

@@ -8,7 +8,7 @@ import {
   Banknote, ShieldCheck, Truck,
   HeartPulse, Archive, Building2, Package, TrendingUp, History,
   Layers, Users2, ShoppingBag, SlidersHorizontal, ChevronsLeft, ChevronsRight,
-  PanelLeftClose, PanelLeftOpen, LineChart, FileText, Mail, Receipt, ScrollText, PoundSterling,
+  PanelLeftClose, PanelLeftOpen, LineChart, FileText, Mail, Receipt, ScrollText, PoundSterling, ScanLine, CalendarCheck,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useUIPreferences } from '@/contexts/UIPreferencesContext';
@@ -30,6 +30,7 @@ const NAV_GROUPS = [
       { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, roles: ALL_ROLES },
       { href: '/productions', label: 'Productions', icon: Clapperboard, roles: ALL_ROLES },
       { href: '/assets-hire', label: 'Assets & Hire', icon: Truck, roles: ALL_ROLES },
+      { href: '/scan', label: 'Barcode Scanner', icon: ScanLine, roles: ALL_ROLES },
       { href: '/safety-health', label: 'Health & Safety', icon: HeartPulse, roles: ALL_ROLES },
     ],
   },
@@ -40,6 +41,7 @@ const NAV_GROUPS = [
     items: [
       { href: '/crew', label: 'Crew', icon: Users, roles: ALL_ROLES },
       { href: '/unit-lists', label: 'Unit Lists', icon: FileText, roles: ALL_ROLES },
+      { href: '/attendance', label: 'Attendance', icon: CalendarCheck, roles: ALL_ROLES },
       { href: '/timesheets', label: 'Timesheets', icon: ClipboardList, roles: ALL_ROLES },
       { href: '/pay-runs', label: 'Pay Runs', icon: Banknote, roles: ALL_ROLES },
       { href: '/emailing', label: 'Emailing', icon: Mail, roles: ALL_ROLES },

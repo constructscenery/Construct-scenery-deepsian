@@ -88,6 +88,45 @@ export function clearAuth() {
   localStorage.removeItem('cs_user');
 }
 
+/** Error that keeps the HTTP status and the server's JSON body (e.g. { code: 'MOVED', current_location }). */
+export class ApiRequestError extends Error {
+  status: number;
+  body: Record<string, unknown>;
+  constructor(message: string, status: number, body: Record<string, unknown>) {
+    super(message);
+    this.name = 'ApiRequestError';
+    this.status = status;
+    this.body = body;
+  }
+}
+
+/**
+ * JSON request that keeps status/body on failure (scanner + attendance need the error code).
+ * Refreshes the access token once on 401, like request(), so an all-day tablet stays signed in.
+ * A network failure rejects with the browser's TypeError — callers show "not saved".
+ */
+async function requestJson<T>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+  const send = () => {
+    const token = typeof window !== 'undefined' ? localStorage.getItem('cs_token') : null;
+    return fetch(`${BASE_URL}${path}`, {
+      method: opts.method || 'GET',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    });
+  };
+  let res = await send();
+  if (res.status === 401 && await tryRefresh()) res = await send();
+  if (res.status === 401) {
+    clearAuth();
+    if (typeof window !== 'undefined') window.location.href = '/login';
+    throw new ApiRequestError('Session expired', 401, {});
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiRequestError((data as { error?: string }).error || `Request failed (${res.status})`, res.status, data as Record<string, unknown>);
+  return data as T;
+}
+
 // ─── Auth endpoints ────────────────────────────────────────────────────────────
 export const authApi = {
   login: (email: string, password: string) =>
@@ -131,7 +170,8 @@ export type UserRole =
   | 'managing_director'
   | 'construction_accountant'
   | 'construction_coordinator'
-  | 'guest';
+  | 'guest'
+  | 'hod'; // Head of Department — tablet attendance only
 
 export type AuthUser = {
   id: string;
@@ -144,6 +184,12 @@ export type AuthUser = {
 // ─── User administration (MD only) ─────────────────────────────────────────────
 export type ManagedUser = AuthUser & {
   is_active: boolean;
+  /** HOD logins only */
+  crew_member_id?: string | null;
+  hod_production_id?: string | null;
+  hod_crew_name?: string | null;
+  hod_department?: string | null;
+  hod_production_name?: string | null;
   display_password?: string | null;
   created_at: string;
   updated_at: string;
@@ -152,13 +198,13 @@ export type ManagedUser = AuthUser & {
 export const usersApi = {
   list: () => request<ManagedUser[]>('/api/users'),
 
-  create: (data: { email: string; password: string; full_name: string; role: string }) =>
+  create: (data: { email: string; password: string; full_name: string; role: string; crew_member_id?: string; hod_production_id?: string }) =>
     request<{ message: string; user: ManagedUser }>('/api/users', {
       method: 'POST',
       body: data,
     }),
 
-  update: (id: string, data: Partial<{ full_name: string; role: string; is_active: boolean }>) =>
+  update: (id: string, data: Partial<{ full_name: string; role: string; is_active: boolean; crew_member_id: string; hod_production_id: string }>) =>
     request<{ message: string; user: ManagedUser }>(`/api/users/${id}`, {
       method: 'PATCH',
       body: data,
@@ -2308,9 +2354,23 @@ export interface Asset {
   maintenance_schedule: any | null;
   depreciation: any | null;
   notes: string | null;
+  /** Barcode tracking */
+  barcode?: string | null;
+  location?: string | null;
+  last_service_date?: string | null;
+  has_image?: boolean;
   created_at: string;
   updated_at: string;
 }
+
+export type AssetMovement = {
+  id: string;
+  from_location: string | null;
+  to_location: string;
+  source: 'scanner' | 'cms';
+  moved_by_name: string | null;
+  moved_at: string;
+};
 
 export interface ITResource {
   id: string;
@@ -2343,6 +2403,18 @@ export const assetsPlantApi = {
   create: (data: Partial<Asset>) => request<{ message: string; asset: Asset }>('/api/assets-plant', { method: 'POST', body: data }),
   update: (id: string, data: Partial<Asset>) => request<{ message: string; asset: Asset }>(`/api/assets-plant/${id}`, { method: 'PUT', body: data }),
   delete: (id: string) => request<{ message: string }>(`/api/assets-plant/${id}`, { method: 'DELETE' }),
+  locations: () => request<{ locations: string[] }>('/api/assets-plant/locations', { cache: 'no-store' }),
+  movements: (id: string) => request<{ movements: AssetMovement[] }>(`/api/assets-plant/${id}/movements`, { cache: 'no-store' }),
+  /** Scanner move. Throws ApiRequestError (409 code MOVED with current_location) when someone moved it first. */
+  move: (id: string, data: { to_location: string; expected_location: string | null; request_id: string }) =>
+    requestJson<{ message: string; movement: AssetMovement; replayed: boolean }>(`/api/assets-plant/${id}/move`, { method: 'POST', body: data }),
+  image: async (id: string) => (await documentFetch(`/api/assets-plant/${id}/image`)).blob(),
+  uploadImage: async (id: string, file: File): Promise<{ asset: Asset }> => {
+    const body = new FormData();
+    body.append('image', file);
+    return (await documentFetch(`/api/assets-plant/${id}/image`, { method: 'POST', body })).json();
+  },
+  deleteImage: (id: string) => request<{ asset: Asset }>(`/api/assets-plant/${id}/image`, { method: 'DELETE' }),
 };
 
 export const itResourcesApi = {
@@ -2376,9 +2448,21 @@ export interface Ladder {
   is_archived?: boolean;
   deleted_at?: string | null;
   reminder?: LadderReminder;
+  /** LadderStatus — a failed inspection sets out_of_service until a separate clearance */
+  status?: 'in_service' | 'out_of_service';
   created_at?: string;
   updated_at?: string;
 }
+
+export type LadderEvent = {
+  id: string;
+  kind: 'inspection' | 'clearance';
+  result: 'pass' | 'fail' | null;
+  notes: string | null;
+  next_inspection_due: string | null;
+  recorded_by_name: string | null;
+  recorded_at: string;
+};
 
 export const laddersApi = {
   getAll: (params?: Record<string, string>) => {
@@ -2394,7 +2478,65 @@ export const laddersApi = {
       { method: 'DELETE' }
     ),
   restore: (id: string) => request<{ message: string; ladder: Ladder }>(`/api/ladders/${id}/restore`, { method: 'PATCH' }),
+  events: (id: string) => request<{ events: LadderEvent[] }>(`/api/ladders/${id}/events`, { cache: 'no-store' }),
+  inspect: (id: string, data: { result: 'pass' | 'fail'; notes?: string; next_inspection_due?: string; request_id: string }) =>
+    requestJson<{ event: LadderEvent; ladder: Ladder; replayed: boolean }>(`/api/ladders/${id}/inspections`, { method: 'POST', body: data }),
+  returnToService: (id: string, data: { reason: string; request_id: string }) =>
+    requestJson<{ event: LadderEvent; ladder: Ladder; replayed: boolean }>(`/api/ladders/${id}/clear`, { method: 'POST', body: data }),
 };
+
+// ─── Barcode scanner ───────────────────────────────────────────────────────────
+export type ScanAsset = Pick<Asset, 'id' | 'name' | 'description' | 'category' | 'barcode' | 'location' | 'condition' | 'last_service_date' | 'has_image'>;
+export type ScanLadder = Ladder & { last_inspection: { result: 'pass' | 'fail'; notes: string | null; recorded_by_name: string | null; recorded_at: string } | null };
+export type ScanResult = { type: 'asset'; asset: ScanAsset } | { type: 'ladder'; ladder: ScanLadder };
+export const scanApi = {
+  /** Throws ApiRequestError: 404 not recognised, 409 duplicate code. */
+  lookup: (code: string) => requestJson<ScanResult>(`/api/scan/${encodeURIComponent(code.trim())}`),
+};
+
+// ─── Crew attendance (Addendum 7) ──────────────────────────────────────────────
+export type AttendanceDay = { date: string; is_in: boolean; ot_hours: number };
+export type AttendanceCrew = {
+  id: string; crew_number: string; first_name: string; last_name: string;
+  department: string | null; rank: string | null; badge: string | null; locked: boolean;
+  days: AttendanceDay[];
+};
+export type AttendanceWeek = {
+  production: { id: string; name: string };
+  department: string | null;
+  is_hod: boolean;
+  hod_name: string | null;
+  week_ending: string;
+  week_commencing: string;
+  today: string;
+  days: { date: string; day: string; short: string }[];
+  last_updated: string | null;
+  crew: AttendanceCrew[];
+};
+export type AttendanceSummary = {
+  production: { id: string; name: string };
+  date: string; week_ending: string;
+  total_in_today: number; total_crew: number; total_ot_today: number;
+  departments: { department: string; crew_total: number; in_today: number; ot_today: number; ot_week_to_date: number; days_week_to_date: number }[];
+  last_updated: string | null;
+  generated_at: string;
+};
+export const attendanceApi = {
+  /** HOD: no params needed — production and department come from their login. */
+  week: (params: { week_ending?: string; production_id?: string; department?: string } = {}) => {
+    const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v) as [string, string][]).toString();
+    return requestJson<AttendanceWeek>(`/api/attendance${qs ? `?${qs}` : ''}`);
+  },
+  /** Throws ApiRequestError (409 code LOCKED once the week is verified for payroll). */
+  save: (crewMemberId: string, date: string, data: { is_in: boolean; ot_hours: number; production_id?: string }) =>
+    requestJson<{ record: { crew_member_id: string; work_date: string; is_in: boolean; ot_hours: number; updated_at: string } }>(
+      `/api/attendance/${crewMemberId}/${date}`, { method: 'PUT', body: data }),
+  summary: (production_id: string, date?: string) =>
+    requestJson<AttendanceSummary>(`/api/attendance/summary?${new URLSearchParams({ production_id, ...(date ? { date } : {}) })}`),
+  exportCsv: async (production_id: string, week_ending: string, format: 'timesheet' | 'payroll') =>
+    (await documentFetch(`/api/attendance/export?${new URLSearchParams({ production_id, week_ending, format })}`)).blob(),
+};
+
 
 export type AuditCategory = 'financial' | 'payroll' | 'rate_card' | 'safety_document' | 'role' | 'production' | 'general';
 
@@ -2469,13 +2611,14 @@ export type AttachedDocument = {
   uploaded_at: string;
 };
 
-export type DocumentOwner = 'buildings' | 'freelancers' | 'role_contacts' | 'containers' | 'purchase_orders';
+export type DocumentOwner = 'buildings' | 'freelancers' | 'role_contacts' | 'containers' | 'purchase_orders' | 'assets';
 const documentPath = (owner: DocumentOwner, id: string) => {
   if (owner === 'buildings') return `/api/buildings/${id}/documents`;
   if (owner === 'freelancers') return `/api/crew/freelancers/${id}/documents`;
   if (owner === 'role_contacts') return `/api/crew/role-contacts/${id}/documents`;
   if (owner === 'containers') return `/api/containers/${id}/documents`;
   if (owner === 'purchase_orders') return `/api/purchase-orders/${id}/documents`;
+  if (owner === 'assets') return `/api/assets-plant/${id}/documents`;
   return `/api/crew/role-contacts/${id}/documents`;
 };
 

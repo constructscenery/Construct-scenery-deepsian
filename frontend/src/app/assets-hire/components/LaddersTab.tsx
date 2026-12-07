@@ -6,7 +6,10 @@ import {
   AlertCircle, CheckCircle2, Clock, ShieldAlert, Check, RotateCcw,
   Tag, MapPin, Eye, Wrench, RefreshCw
 } from 'lucide-react';
-import { laddersApi, Ladder, LadderReminder } from '@/lib/api';
+import { History, ShieldCheck } from 'lucide-react';
+import { laddersApi, Ladder, LadderReminder, type LadderEvent } from '@/lib/api';
+import { useAuth } from '@/contexts/AuthContext';
+import { InspectionForm, ReturnToServiceForm, LadderStatusBadge, LadderEventList } from '@/components/assets/LadderForms';
 import { EmptyStateRow } from '@/components/EmptyState';
 import PaginationScrollIndicator from '@/components/PaginationScrollIndicator';
 import { usePagedList } from '@/hooks/usePagination';
@@ -50,12 +53,17 @@ export default function LaddersTab({ isCoordinatorOrMD }: { isCoordinatorOrMD: b
   // Quick Inspection Modal state
   const [showInspectModal, setShowInspectModal] = useState(false);
   const [inspectTarget, setInspectTarget] = useState<Ladder | null>(null);
-  const [inspectDate, setInspectDate] = useState('');
-  const [inspectCondition, setInspectCondition] = useState('Good');
-  const [inspectNextDue, setInspectNextDue] = useState('');
-  const [inspectInspector, setInspectInspector] = useState('');
-  const [inspectNotes, setInspectNotes] = useState('');
-  const [savingInspect, setSavingInspect] = useState(false);
+  // Return to service (MD / Coordinator) + inspection history
+  const { user } = useAuth();
+  const canClear = user?.role === 'managing_director' || user?.role === 'construction_coordinator';
+  const [clearTarget, setClearTarget] = useState<Ladder | null>(null);
+  const [eventsTarget, setEventsTarget] = useState<{ ladder: Ladder; events: LadderEvent[] | null } | null>(null);
+  const openEvents = (l: Ladder) => {
+    setEventsTarget({ ladder: l, events: null });
+    laddersApi.events(l.id)
+      .then(r => setEventsTarget(t => (t?.ladder.id === l.id ? { ladder: l, events: r.events } : t)))
+      .catch(() => setEventsTarget(t => (t?.ladder.id === l.id ? { ladder: l, events: [] } : t)));
+  };
 
   // Archive / Delete state
   const [deleteTarget, setDeleteTarget] = useState<Ladder | null>(null);
@@ -139,13 +147,7 @@ export default function LaddersTab({ isCoordinatorOrMD }: { isCoordinatorOrMD: b
   };
 
   const openInspectModal = (ladder: Ladder) => {
-    const today = new Date().toISOString().split('T')[0];
     setInspectTarget(ladder);
-    setInspectDate(today);
-    setInspectCondition(ladder.condition || 'Good');
-    setInspectNextDue(calculateNextDue(today));
-    setInspectInspector(ladder.inspector_name || '');
-    setInspectNotes(ladder.notes || '');
     setShowInspectModal(true);
   };
 
@@ -153,13 +155,6 @@ export default function LaddersTab({ isCoordinatorOrMD }: { isCoordinatorOrMD: b
     setInspectionDate(val);
     if (val && !editingLadder) {
       setNextInspectionDue(calculateNextDue(val));
-    }
-  };
-
-  const handleInspectDateChange = (val: string) => {
-    setInspectDate(val);
-    if (val) {
-      setInspectNextDue(calculateNextDue(val));
     }
   };
 
@@ -204,37 +199,6 @@ export default function LaddersTab({ isCoordinatorOrMD }: { isCoordinatorOrMD: b
       showToast('error', msg);
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleSaveInspection = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!inspectTarget) return;
-    if (!inspectDate) {
-      showToast('error', 'Inspection date is required');
-      return;
-    }
-
-    setSavingInspect(true);
-    try {
-      const payload: Partial<Ladder> = {
-        inspection_date: inspectDate,
-        condition: inspectCondition,
-        next_inspection_due: inspectNextDue || calculateNextDue(inspectDate),
-        inspector_name: inspectInspector.trim() || null,
-        notes: inspectNotes.trim() || null,
-      };
-
-      await laddersApi.update(inspectTarget.id, payload);
-      showToast('success', `Logged inspection for Ladder ${inspectTarget.barcode}`);
-      setShowInspectModal(false);
-      await loadData();
-    } catch (err: unknown) {
-      console.error('Error recording inspection:', err);
-      const msg = err instanceof Error ? err.message : 'Failed to record inspection';
-      showToast('error', msg);
-    } finally {
-      setSavingInspect(false);
     }
   };
 
@@ -538,9 +502,9 @@ export default function LaddersTab({ isCoordinatorOrMD }: { isCoordinatorOrMD: b
                 <th className="px-4 py-3.5">Inspection Date</th>
                 <th className="px-4 py-3.5">Condition</th>
                 <th className="px-4 py-3.5">Next Inspection Due</th>
-                <th className="px-4 py-3.5">Reminder Status</th>
+                <th className="px-4 py-3.5">Status</th>
                 <th className="px-4 py-3.5">Inspector / Notes</th>
-                {isCoordinatorOrMD && <th className="px-4 py-3.5 text-right">Actions</th>}
+                <th className="px-4 py-3.5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -589,7 +553,7 @@ export default function LaddersTab({ isCoordinatorOrMD }: { isCoordinatorOrMD: b
                   <tr
                     key={l.id}
                     className={`hover:bg-slate-50/80 transition-colors ${
-                      l.reminder?.status === 'overdue' ? 'bg-rose-50/30' : ''
+                      l.status === 'out_of_service' ? 'bg-red-50/60' : l.reminder?.status === 'overdue' ? 'bg-rose-50/30' : ''
                     } ${l.is_archived ? 'opacity-60 bg-slate-50/60' : ''}`}
                   >
                     {/* Barcode / ID */}
@@ -643,9 +607,9 @@ export default function LaddersTab({ isCoordinatorOrMD }: { isCoordinatorOrMD: b
                       </div>
                     </td>
 
-                    {/* Reminder Status */}
+                    {/* Status: Out of service always shown first, then the reminder */}
                     <td className="px-4 py-3">
-                      {renderReminderBadge(l.reminder)}
+                      {l.status === 'out_of_service' ? <LadderStatusBadge ladder={l} /> : renderReminderBadge(l.reminder)}
                     </td>
 
                     {/* Inspector / Notes */}
@@ -665,11 +629,29 @@ export default function LaddersTab({ isCoordinatorOrMD }: { isCoordinatorOrMD: b
                     </td>
 
                     {/* Actions */}
-                    {isCoordinatorOrMD && (
-                      <td className="px-4 py-3 text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          {!l.is_archived ? (
+                    <td className="px-4 py-3 text-right">
+                      <div className="flex items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => openEvents(l)}
+                          title="Inspection history"
+                          aria-label={`Inspection history for ladder ${l.barcode}`}
+                          className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-slate-100 rounded-lg transition-colors"
+                        >
+                          <History size={15} />
+                        </button>
+                        {isCoordinatorOrMD && (!l.is_archived ? (
                             <>
+                              {l.status === 'out_of_service' && canClear && (
+                                <button
+                                  type="button"
+                                  onClick={() => setClearTarget(l)}
+                                  title="Return to service"
+                                  className="p-1.5 text-green-700 hover:text-green-900 hover:bg-green-50 rounded-lg transition-colors"
+                                >
+                                  <ShieldCheck size={15} />
+                                </button>
+                              )}
                               {/* Quick Inspect Button */}
                               <button
                                 type="button"
@@ -719,10 +701,9 @@ export default function LaddersTab({ isCoordinatorOrMD }: { isCoordinatorOrMD: b
                                 <span>Delete Permanently</span>
                               </button>
                             </div>
-                          )}
+                          ))}
                         </div>
                       </td>
-                    )}
                   </tr>
                 ))
               )}
@@ -929,114 +910,47 @@ export default function LaddersTab({ isCoordinatorOrMD }: { isCoordinatorOrMD: b
 
       {/* ─── MODAL 2: QUICK INSPECTION LOG ─────────────────────────────────── */}
       {showInspectModal && inspectTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 bg-emerald-50 text-emerald-600 rounded-xl">
-                  <CheckCircle2 size={20} />
-                </div>
-                <div>
-                  <h2 className="text-lg font-bold text-slate-900">Record Inspection</h2>
-                  <p className="text-xs text-slate-500 font-mono">Barcode #{inspectTarget.barcode}</p>
-                </div>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm" onClick={() => { setShowInspectModal(false); loadData(); }}>
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100" onClick={e => e.stopPropagation()}>
+            <div className="flex items-start justify-between mb-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Record inspection</h3>
+                <p className="text-xs text-slate-500 font-mono">Ladder {inspectTarget.barcode}</p>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowInspectModal(false)}
-                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg"
-              >
-                <X size={18} />
-              </button>
+              <button onClick={() => { setShowInspectModal(false); loadData(); }} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100" aria-label="Close"><X size={18} /></button>
             </div>
+            <InspectionForm ladder={inspectTarget} onSaved={() => loadData()} onCancel={() => setShowInspectModal(false)} />
+          </div>
+        </div>
+      )}
 
-            <form onSubmit={handleSaveInspection} className="p-6 space-y-4">
+      {clearTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm" onClick={() => setClearTarget(null)}>
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100" onClick={e => e.stopPropagation()}>
+            <div className="flex items-start justify-between mb-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Inspection Date
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={inspectDate}
-                  onChange={e => handleInspectDateChange(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
+                <h3 className="text-base font-bold text-slate-900">Return ladder to service</h3>
+                <p className="text-xs text-slate-500 font-mono">Ladder {clearTarget.barcode}</p>
               </div>
+              <button onClick={() => setClearTarget(null)} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100" aria-label="Close"><X size={18} /></button>
+            </div>
+            <p className="text-xs text-slate-500 mb-3">Only after the repair and a passing inspection. This is recorded with your name and the time.</p>
+            <ReturnToServiceForm ladder={clearTarget} onSaved={() => loadData()} onCancel={() => setClearTarget(null)} />
+          </div>
+        </div>
+      )}
 
+      {eventsTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm" onClick={() => setEventsTarget(null)}>
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-100 max-h-[80vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+            <div className="flex items-start justify-between mb-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Condition Rating
-                </label>
-                <select
-                  value={inspectCondition}
-                  onChange={e => setInspectCondition(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                >
-                  {CONDITIONS.map(c => (
-                    <option key={c.value} value={c.value}>{c.label}</option>
-                  ))}
-                </select>
+                <h3 className="text-base font-bold text-slate-900">Inspection history</h3>
+                <p className="text-xs text-slate-500 font-mono">Ladder {eventsTarget.ladder.barcode}</p>
               </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Next Inspection Due
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={inspectNextDue}
-                  onChange={e => setInspectNextDue(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-                <span className="text-xs text-slate-400 mt-1 block">Auto-bumped +6 months</span>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Inspector Name
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. Dave Miller"
-                  value={inspectInspector}
-                  onChange={e => setInspectInspector(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Notes
-                </label>
-                <textarea
-                  rows={2}
-                  placeholder="Inspection notes..."
-                  value={inspectNotes}
-                  onChange={e => setInspectNotes(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setShowInspectModal(false)}
-                  className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-white hover:bg-slate-50 border border-slate-200 text-slate-700"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingInspect}
-                  className="px-5 py-2.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors shadow-sm disabled:opacity-50 flex items-center gap-2"
-                >
-                  {savingInspect && <RefreshCw size={14} className="animate-spin" />}
-                  <span>Save Inspection</span>
-                </button>
-              </div>
-            </form>
+              <button onClick={() => setEventsTarget(null)} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100" aria-label="Close"><X size={18} /></button>
+            </div>
+            {eventsTarget.events === null ? <p className="text-sm text-slate-400">Loading…</p> : <LadderEventList events={eventsTarget.events} />}
           </div>
         </div>
       )}

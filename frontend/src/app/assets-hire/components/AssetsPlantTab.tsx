@@ -1,6 +1,10 @@
-import React, { useState, useEffect } from 'react';
-import { Package, Plus, Pencil, Trash2, Search, X, AlertCircle } from 'lucide-react';
-import { assetsPlantApi, Asset, Production } from '@/lib/api';
+import React, { useState, useEffect, useRef } from 'react';
+import { Package, Plus, Pencil, Trash2, Search, X, AlertCircle, ScanLine, MapPin, History, FolderOpen } from 'lucide-react';
+import { assetsPlantApi, Asset, Production, type AssetMovement } from '@/lib/api';
+import AssetImage from '@/components/assets/AssetImage';
+import MoveAssetForm from '@/components/assets/MoveAssetForm';
+import { AssetMovementList } from '@/components/assets/LadderForms';
+import AttachedDocuments from '@/components/AttachedDocuments';
 import PaginationScrollIndicator from '@/components/PaginationScrollIndicator';
 import { usePagedList } from '@/hooks/usePagination';
 
@@ -21,13 +25,14 @@ const ASSET_CATEGORIES = [
   'Other'
 ];
 
-const ASSET_CONDITIONS = [
-  'Excellent',
-  'Good',
-  'Fair',
-  'Poor',
-  'Damaged / Maintenance Required'
-];
+// AssetCondition (Warren's barcode spec): controlled list. Older records may still hold a legacy grade —
+// the form keeps showing it until someone picks a new one.
+const ASSET_CONDITIONS = ['Good', 'Fair', 'Needs repair', 'Out of service'];
+const conditionBadge = (c: string | null) =>
+  c === 'Out of service' ? 'bg-red-700 text-white'
+  : c === 'Needs repair' ? 'bg-amber-100 text-amber-800'
+  : c === 'Good' ? 'bg-green-100 text-green-800'
+  : 'bg-slate-100 text-slate-700';
 
 export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isCoordinatorOrMD: boolean; productions: Production[] }) {
   const [assets, setAssets] = useState<Asset[]>([]);
@@ -56,6 +61,19 @@ export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isC
   const [serialNumber, setSerialNumber] = useState('');
   const [assignmentType, setAssignmentType] = useState<'production' | 'location'>('location');
   const [depreciationYears, setDepreciationYears] = useState('');
+  const [barcode, setBarcode] = useState('');
+  const [location, setLocation] = useState('');
+  const [lastServiceDate, setLastServiceDate] = useState('');
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [formError, setFormError] = useState('');
+
+  // Barcode tracking: scan box, row actions
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [scanMode, setScanMode] = useState(false);
+  const [locations, setLocations] = useState<string[]>([]);
+  const [moveTarget, setMoveTarget] = useState<Asset | null>(null);
+  const [historyTarget, setHistoryTarget] = useState<{ asset: Asset; movements: AssetMovement[] | null } | null>(null);
+  const [docsTarget, setDocsTarget] = useState<Asset | null>(null);
 
   const loadData = async () => {
     setLoading(true);
@@ -71,7 +89,28 @@ export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isC
 
   useEffect(() => {
     loadData();
+    assetsPlantApi.locations().then(r => setLocations(r.locations)).catch(() => {});
   }, []);
+
+  const openHistory = (a: Asset) => {
+    setHistoryTarget({ asset: a, movements: null });
+    assetsPlantApi.movements(a.id)
+      .then(r => setHistoryTarget(t => (t?.asset.id === a.id ? { asset: a, movements: r.movements } : t)))
+      .catch(() => setHistoryTarget(t => (t?.asset.id === a.id ? { asset: a, movements: [] } : t)));
+  };
+
+  // Scan barcode: the Zebra types the code + Enter into the search box. An exact label match opens that asset.
+  const startScan = () => { setScanMode(true); setSearch(''); setTimeout(() => searchRef.current?.focus(), 0); };
+  const onSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return;
+    const code = search.trim().toUpperCase();
+    const match = code ? assets.filter(a => (a.barcode || '').trim().toUpperCase() === code) : [];
+    if (match.length === 1) {
+      e.preventDefault();
+      setScanMode(false);
+      if (isCoordinatorOrMD) setMoveTarget(match[0]); else openHistory(match[0]);
+    }
+  };
 
   const openCreateModal = () => {
     setEditingAsset(null);
@@ -85,6 +124,7 @@ export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isC
     setNextMaintenanceDate('');
     setNotes('');
     setMake(''); setModel(''); setSerialNumber(''); setAssignmentType('location'); setDepreciationYears('');
+    setBarcode(''); setLocation(''); setLastServiceDate(''); setImageFile(null); setFormError('');
     setShowModal(true);
   };
 
@@ -102,6 +142,8 @@ export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isC
     setMake(a.make || ''); setModel(a.model || ''); setSerialNumber(a.serial_number || '');
     setAssignmentType(a.assignment_type || 'location');
     setDepreciationYears(a.depreciation?.usefulLifeYears ? String(a.depreciation.usefulLifeYears) : '');
+    setBarcode(a.barcode || ''); setLocation(a.location || ''); setLastServiceDate(a.last_service_date ? String(a.last_service_date).slice(0, 10) : '');
+    setImageFile(null); setFormError('');
     setShowModal(true);
   };
 
@@ -126,19 +168,25 @@ export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isC
         depreciation: depreciationYears && purchaseDate && cost ? { usefulLifeYears: parseInt(depreciationYears, 10), annualAmount: parseFloat(cost) / parseInt(depreciationYears, 10) } : null,
         maintenance_schedule: nextMaintenanceDate ? { nextDueDate: nextMaintenanceDate } : null,
         notes: notes.trim() || null,
+        barcode: barcode.trim() || null,
+        location: location.trim() || null,
+        last_service_date: lastServiceDate || null,
       };
 
-      if (editingAsset) {
-        await assetsPlantApi.update(editingAsset.id, payload);
-      } else {
-        await assetsPlantApi.create(payload);
+      const saved = editingAsset
+        ? (await assetsPlantApi.update(editingAsset.id, payload)).asset
+        : (await assetsPlantApi.create(payload)).asset;
+      if (imageFile && saved?.id) {
+        try { await assetsPlantApi.uploadImage(saved.id, imageFile); }
+        catch (imgErr) { alert(`Asset saved, but the image upload failed: ${imgErr instanceof Error ? imgErr.message : 'unknown error'}`); }
       }
 
       setShowModal(false);
       await loadData();
+      assetsPlantApi.locations().then(r => setLocations(r.locations)).catch(() => {});
     } catch (err) {
       console.error('Error saving asset:', err);
-      alert('Failed to save asset. Please check your permissions.');
+      setFormError(err instanceof Error ? err.message : 'Failed to save asset.');
     } finally {
       setSaving(false);
     }
@@ -159,10 +207,13 @@ export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isC
     }
   };
 
-  const filteredAssets = assets.filter(a => 
-    !search || a.name.toLowerCase().includes(search.toLowerCase()) || 
-    a.category?.toLowerCase().includes(search.toLowerCase()) ||
-    a.assigned_to?.toLowerCase().includes(search.toLowerCase())
+  const q = search.trim().toLowerCase();
+  const filteredAssets = assets.filter(a =>
+    !q || a.name.toLowerCase().includes(q) ||
+    a.category?.toLowerCase().includes(q) ||
+    a.assigned_to?.toLowerCase().includes(q) ||
+    a.barcode?.toLowerCase().includes(q) ||
+    a.location?.toLowerCase().includes(q)
   ).sort((a, b) => {
     const aDate = new Date(a.purchase_date || a.created_at || 0).getTime();
     const bDate = new Date(b.purchase_date || b.created_at || 0).getTime();
@@ -177,13 +228,25 @@ export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isC
         <div className="relative flex-1">
           <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
           <input
+            ref={searchRef}
             type="text"
-            placeholder="Search assets, tools, machinery, assigned users..."
+            placeholder={scanMode ? 'Scan the label now, or type its number and press Enter…' : 'Search description, barcode, location, category…'}
             value={search}
             onChange={e => setSearch(e.target.value)}
-            className="w-full pl-9 pr-3.5 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+            onKeyDown={onSearchKeyDown}
+            onBlur={() => setScanMode(false)}
+            className={`w-full pl-9 pr-3.5 py-2 bg-slate-50 border rounded-lg text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 ${scanMode ? 'border-blue-500 ring-2 ring-blue-200' : 'border-slate-200'}`}
           />
         </div>
+        <button
+          type="button"
+          onClick={startScan}
+          className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-all shadow-sm"
+          title="Scan a label with the scanner, or type its number"
+        >
+          <ScanLine size={15} />
+          <span>Scan barcode</span>
+        </button>
         {isCoordinatorOrMD && (
           <button
             onClick={openCreateModal}
@@ -201,14 +264,14 @@ export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isC
           <table className="w-full text-left text-xs text-slate-600">
             <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider font-semibold text-xs border-b border-slate-200">
               <tr>
-                <th className="px-4 py-3.5">Asset Name & Category</th>
-                <th className="px-4 py-3.5">Make / Model / Serial</th>
-                <th className="px-4 py-3.5">Assigned To</th>
-                <th className="px-4 py-3.5">Purchase Date</th>
-                <th className="px-4 py-3.5">Cost</th>
+                <th className="px-4 py-3.5">Description</th>
+                <th className="px-4 py-3.5">Image</th>
+                <th className="px-4 py-3.5">Barcode</th>
+                <th className="px-4 py-3.5">Location</th>
+                <th className="px-4 py-3.5">Value</th>
                 <th className="px-4 py-3.5">Condition</th>
-                <th className="px-4 py-3.5">Maintenance Due</th>
-                {isCoordinatorOrMD && <th className="px-4 py-3.5 text-right">Actions</th>}
+                <th className="px-4 py-3.5">Last Service</th>
+                <th className="px-4 py-3.5 text-right">Actions / Docs</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -222,8 +285,8 @@ export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isC
                 <tr>
                   <td colSpan={8} className="px-4 py-12 text-center text-slate-400">
                     <Package size={28} className="mx-auto mb-2 text-slate-300" />
-                    <p className="font-semibold text-slate-700 text-sm">No assets found</p>
-                    {isCoordinatorOrMD && (
+                    <p className="font-semibold text-slate-700 text-sm">{q ? `No asset matches "${search.trim()}"` : 'No assets found'}</p>
+                    {isCoordinatorOrMD && !q && (
                       <button
                         onClick={openCreateModal}
                         className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-50 text-blue-600 hover:bg-blue-100"
@@ -239,51 +302,57 @@ export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isC
                   <tr key={a.id} className="hover:bg-slate-50/80 transition-colors">
                     <td className="px-4 py-3">
                       <div className="font-bold text-slate-900 text-sm">{a.name}</div>
-                      <div className="text-xs text-slate-400 mt-1">
-                        {a.category || '—'}
-                      </div>
+                      <div className="text-xs text-slate-400 mt-1">{[a.category, [a.make, a.model].filter(Boolean).join(' ')].filter(Boolean).join(' · ') || '—'}</div>
                     </td>
+                    <td className="px-4 py-3"><AssetImage assetId={a.id} hasImage={a.has_image} /></td>
+                    <td className="px-4 py-3 font-mono text-slate-800">{a.barcode || <span className="text-slate-400 font-sans">—</span>}</td>
                     <td className="px-4 py-3 text-slate-800">
-                      <div>{[a.make, a.model].filter(Boolean).join(' ') || '—'}</div>
-                      <div className="text-xs text-slate-400">{a.serial_number || 'No serial number'}</div>
-                    </td>
-                    <td className="px-4 py-3 font-medium text-slate-800">
-                      {a.assigned_to || 'Unassigned'}
-                    </td>
-                    <td className="px-4 py-3 text-slate-800">
-                      {fmtDate(a.purchase_date)}
+                      {a.location ? <span className="inline-flex items-center gap-1"><MapPin size={12} className="text-slate-400" />{a.location}</span> : <span className="text-slate-400">Not recorded</span>}
                     </td>
                     <td className="px-4 py-3 font-mono font-medium text-slate-800">
-                      {fmtCurrency(a.cost)}
+                      {a.cost !== null && a.cost !== undefined ? fmtCurrency(a.cost) : '—'}
                     </td>
                     <td className="px-4 py-3">
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold bg-slate-100 text-slate-700">
+                      <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold ${conditionBadge(a.condition)}`}>
                         {a.condition || '—'}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-slate-800 font-medium">
-                      {a.maintenance_schedule?.nextDueDate ? fmtDate(a.maintenance_schedule.nextDueDate) : '—'}
+                    <td className="px-4 py-3 text-slate-800">
+                      {a.last_service_date ? fmtDate(a.last_service_date) : <span className="text-slate-400">Not recorded</span>}
                     </td>
-                    {isCoordinatorOrMD && (
-                      <td className="px-4 py-3 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            onClick={() => openEditModal(a)}
-                            className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                            title="Edit asset"
-                          >
-                            <Pencil size={14} />
+                    <td className="px-4 py-3 text-right">
+                      <div className="flex items-center justify-end gap-1">
+                        {isCoordinatorOrMD && (
+                          <button onClick={() => setMoveTarget(a)} className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors" title="Move asset" aria-label={`Move ${a.name}`}>
+                            <MapPin size={14} />
                           </button>
-                          <button
-                            onClick={() => setDeleteTarget(a)}
-                            className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
-                            title="Delete asset"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      </td>
-                    )}
+                        )}
+                        <button onClick={() => openHistory(a)} className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors" title="Movement history" aria-label={`History for ${a.name}`}>
+                          <History size={14} />
+                        </button>
+                        <button onClick={() => setDocsTarget(a)} className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors" title="Documents (receipts, service certificates)" aria-label={`Documents for ${a.name}`}>
+                          <FolderOpen size={14} />
+                        </button>
+                        {isCoordinatorOrMD && (
+                          <>
+                            <button
+                              onClick={() => openEditModal(a)}
+                              className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                              title="Edit asset"
+                            >
+                              <Pencil size={14} />
+                            </button>
+                            <button
+                              onClick={() => setDeleteTarget(a)}
+                              className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                              title="Delete asset"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </td>
                   </tr>
                 ))
               )}
@@ -330,6 +399,53 @@ export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isC
                 </div>
 
                 <div>
+                  <label className="block text-slate-700 font-semibold mb-1">Barcode</label>
+                  <input
+                    type="text"
+                    maxLength={100}
+                    placeholder="Scan or type the label"
+                    value={barcode}
+                    onChange={e => setBarcode(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 font-mono focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">Location</label>
+                  <input
+                    type="text"
+                    list="asset-locations"
+                    maxLength={255}
+                    placeholder="e.g. Bay 3"
+                    value={location}
+                    onChange={e => setLocation(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                  <datalist id="asset-locations">{locations.map(l => <option key={l} value={l} />)}</datalist>
+                  {editingAsset && <p className="text-xs text-slate-400 mt-1">Changing it here is recorded in the movement history.</p>}
+                </div>
+
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">Last Service Date</label>
+                  <input
+                    type="date"
+                    value={lastServiceDate}
+                    onChange={e => setLastServiceDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">Image {editingAsset?.has_image && <span className="font-normal text-slate-400">(replaces the current one)</span>}</label>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png"
+                    onChange={e => setImageFile(e.target.files?.[0] ?? null)}
+                    className="w-full text-xs text-slate-600 file:mr-2 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:bg-slate-100 file:text-slate-700"
+                  />
+                </div>
+
+                <div>
                   <label className="block text-slate-700 font-semibold mb-1">Category</label>
                   <select
                     value={category}
@@ -349,8 +465,8 @@ export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isC
                     onChange={e => setCondition(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                   >
-                    {ASSET_CONDITIONS.map(cond => (
-                      <option key={cond} value={cond}>{cond}</option>
+                    {(ASSET_CONDITIONS.includes(condition) ? ASSET_CONDITIONS : [condition, ...ASSET_CONDITIONS]).map(cond => (
+                      <option key={cond} value={cond}>{cond}{ASSET_CONDITIONS.includes(cond) ? '' : ' (old grade)'}</option>
                     ))}
                   </select>
                 </div>
@@ -451,6 +567,7 @@ export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isC
                 />
               </div>
 
+              {formError && <p role="alert" className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{formError}</p>}
               <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-100">
                 <button
                   type="button"
@@ -503,6 +620,46 @@ export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isC
           </div>
         </div>
       )}
+
+      {/* Move (same form as the tablet scanner — history recorded, retry-safe) */}
+      {moveTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm" onClick={() => setMoveTarget(null)}>
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100" onClick={e => e.stopPropagation()}>
+            <div className="flex items-start justify-between mb-4">
+              <div className="flex gap-3">
+                <AssetImage assetId={moveTarget.id} hasImage={moveTarget.has_image} size={48} />
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Move {moveTarget.name}</h3>
+                  {moveTarget.barcode && <p className="text-xs font-mono text-slate-500">{moveTarget.barcode}</p>}
+                </div>
+              </div>
+              <button onClick={() => setMoveTarget(null)} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100" aria-label="Close"><X size={18} /></button>
+            </div>
+            <MoveAssetForm asset={moveTarget} locations={locations} onCancel={() => setMoveTarget(null)}
+              onMoved={m => setAssets(list => list.map(x => (x.id === moveTarget.id ? { ...x, location: m.to_location } : x)))} />
+          </div>
+        </div>
+      )}
+
+      {/* Movement history */}
+      {historyTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm" onClick={() => setHistoryTarget(null)}>
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-100 max-h-[80vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+            <div className="flex items-start justify-between mb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Movement history</h3>
+                <p className="text-xs text-slate-500">{historyTarget.asset.name}{historyTarget.asset.barcode ? ` · ${historyTarget.asset.barcode}` : ''}</p>
+              </div>
+              <button onClick={() => setHistoryTarget(null)} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100" aria-label="Close"><X size={18} /></button>
+            </div>
+            {historyTarget.movements === null
+              ? <p className="text-sm text-slate-400">Loading…</p>
+              : <AssetMovementList movements={historyTarget.movements} />}
+          </div>
+        </div>
+      )}
+
+      {docsTarget && <AttachedDocuments owner="assets" ownerId={docsTarget.id} name={docsTarget.name} onClose={() => setDocsTarget(null)} />}
     </div>
   );
 }

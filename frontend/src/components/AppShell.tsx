@@ -10,8 +10,9 @@ import { useUIPreferences } from '@/contexts/UIPreferencesContext';
 const AUTH_PATHS = ['/login', '/forgot-password', '/verify-otp', '/reset-password'];
 const PUBLIC_PORTAL_PATHS = ['/crew-registration', '/public/safety-health', '/public/contact', '/crew-portal'];
 
-// Land on Dashboard for all authenticated roles.
-const homeRouteFor = (_role: string) => '/dashboard';
+// Land on Dashboard for all authenticated roles; HODs only ever use the attendance screen.
+const HOD_HOME = '/attendance';
+const homeRouteFor = (role: string) => (role === 'hod' ? HOD_HOME : '/dashboard'); // UserRole.HOD
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname  = usePathname();
@@ -27,7 +28,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     if (isPublicPortal) return;
     if (!isAuthPage && !user) router.replace('/login');
     if (isAuthPage && user)   router.replace(homeRouteFor(user.role));
-  }, [loading, user, isAuthPage, isPublicPortal, router]);
+    // HOD logins are locked to the attendance screen (the API refuses everything else anyway).
+    if (!isAuthPage && user?.role === 'hod' && !pathname.startsWith(HOD_HOME)) router.replace(HOD_HOME);
+  }, [loading, user, isAuthPage, isPublicPortal, router, pathname]);
 
   if (loading) {
     return (
@@ -54,6 +57,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   if (!user) return null;
+
+  // HOD tablet: full screen, no sidebar/bottom nav — the attendance page brings its own header + logout.
+  if (user.role === 'hod') {
+    return pathname.startsWith(HOD_HOME) ? <div className="min-h-screen bg-slate-50">{children}</div> : null;
+  }
 
   // Responsive padding classes depending on flap 1 & flap 2 state
   const desktopPadding = flap1Open

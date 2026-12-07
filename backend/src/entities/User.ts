@@ -21,6 +21,14 @@ export class User {
   @Column({ type: 'text', name: 'display_password', nullable: true })
   displayPassword: string | null;
 
+  /** HOD only: the user's own crew record — their department is its crew_trade. */
+  @Column({ type: 'uuid', name: 'crew_member_id', nullable: true })
+  crewMemberId: string | null;
+
+  /** HOD only: the one production they record attendance for. */
+  @Column({ type: 'uuid', name: 'hod_production_id', nullable: true })
+  hodProductionId: string | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 

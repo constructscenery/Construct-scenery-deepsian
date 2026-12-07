@@ -407,7 +407,25 @@
       "GET /api/productions/:id/history",
       "GET /api/productions/:id/history/weeks/:weekEnding",
       "GET /api/productions/:id/set-costs",
-      "POST /api/productions/:id/recalculate-timesheets"
+      "POST /api/productions/:id/recalculate-timesheets",
+      "GET /api/scan/:code",
+      "GET /api/assets-plant/locations",
+      "POST /api/assets-plant/:id/move",
+      "GET /api/assets-plant/:id/movements",
+      "GET /api/assets-plant/:id/image",
+      "POST /api/assets-plant/:id/image",
+      "DELETE /api/assets-plant/:id/image",
+      "GET /api/assets-plant/:id/documents",
+      "POST /api/assets-plant/:id/documents",
+      "GET /api/assets-plant/:id/documents/:docId/view",
+      "DELETE /api/assets-plant/:id/documents/:docId",
+      "GET /api/ladders/:id/events",
+      "POST /api/ladders/:id/inspections",
+      "GET /api/attendance",
+      "PUT /api/attendance/:crewMemberId/:date",
+      "GET /api/attendance/summary",
+      "GET /api/attendance/export",
+      "POST /api/ladders/:id/clear"
     ]
   },
   "construction_accountant": {
@@ -811,7 +829,24 @@
       "GET /api/productions/:id/history",
       "GET /api/productions/:id/history/weeks/:weekEnding",
       "GET /api/productions/:id/set-costs",
-      "POST /api/productions/:id/recalculate-timesheets"
+      "POST /api/productions/:id/recalculate-timesheets",
+      "GET /api/scan/:code",
+      "GET /api/assets-plant/locations",
+      "POST /api/assets-plant/:id/move",
+      "GET /api/assets-plant/:id/movements",
+      "GET /api/assets-plant/:id/image",
+      "POST /api/assets-plant/:id/image",
+      "DELETE /api/assets-plant/:id/image",
+      "GET /api/assets-plant/:id/documents",
+      "POST /api/assets-plant/:id/documents",
+      "GET /api/assets-plant/:id/documents/:docId/view",
+      "DELETE /api/assets-plant/:id/documents/:docId",
+      "GET /api/ladders/:id/events",
+      "POST /api/ladders/:id/inspections",
+      "GET /api/attendance",
+      "PUT /api/attendance/:crewMemberId/:date",
+      "GET /api/attendance/summary",
+      "GET /api/attendance/export"
     ]
   },
   "construction_coordinator": {
@@ -1215,7 +1250,25 @@
       "GET /api/productions/:id/history",
       "GET /api/productions/:id/history/weeks/:weekEnding",
       "GET /api/productions/:id/set-costs",
-      "POST /api/productions/:id/recalculate-timesheets"
+      "POST /api/productions/:id/recalculate-timesheets",
+      "GET /api/scan/:code",
+      "GET /api/assets-plant/locations",
+      "POST /api/assets-plant/:id/move",
+      "GET /api/assets-plant/:id/movements",
+      "GET /api/assets-plant/:id/image",
+      "POST /api/assets-plant/:id/image",
+      "DELETE /api/assets-plant/:id/image",
+      "GET /api/assets-plant/:id/documents",
+      "POST /api/assets-plant/:id/documents",
+      "GET /api/assets-plant/:id/documents/:docId/view",
+      "DELETE /api/assets-plant/:id/documents/:docId",
+      "GET /api/ladders/:id/events",
+      "POST /api/ladders/:id/inspections",
+      "GET /api/attendance",
+      "PUT /api/attendance/:crewMemberId/:date",
+      "GET /api/attendance/summary",
+      "GET /api/attendance/export",
+      "POST /api/ladders/:id/clear"
     ]
   },
   "guest": {
@@ -1384,7 +1437,26 @@
       "GET /api/productions/sets/import/template",
       "GET /api/productions/:id/history",
       "GET /api/productions/:id/history/weeks/:weekEnding",
-      "GET /api/productions/:id/set-costs"
+      "GET /api/productions/:id/set-costs",
+      "GET /api/scan/:code",
+      "GET /api/assets-plant/locations",
+      "GET /api/assets-plant/:id/movements",
+      "GET /api/assets-plant/:id/image",
+      "GET /api/assets-plant/:id/documents",
+      "GET /api/assets-plant/:id/documents/:docId/view",
+      "GET /api/ladders/:id/events",
+      "GET /api/attendance",
+      "GET /api/attendance/summary"
+    ]
+  },
+  "hod": {
+    "description": "Head of Department — tablet attendance for their own department on their one production only (Addendum 7).",
+    "routes": [
+      "GET /api/auth/me",
+      "POST /api/auth/logout",
+      "POST /api/auth/refresh",
+      "GET /api/attendance",
+      "PUT /api/attendance/:crewMemberId/:date"
     ]
   }
 }

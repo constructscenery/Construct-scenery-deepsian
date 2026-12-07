@@ -8,15 +8,34 @@ const VALID_ROLES = [
   'construction_accountant',
   'construction_coordinator',
   'guest',
+  'hod', // UserRole.HOD — tablet attendance for one department on one production
 ];
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** HOD logins must point at their own crew record (department = its trade) and one production. */
+async function validateHodLink(crewMemberId, productionId) {
+  if (!UUID_RE.test(String(crewMemberId || '')) || !UUID_RE.test(String(productionId || '')))
+    return "Choose the HOD's crew record and the production they work on";
+  const { rows: [crew] } = await db.query('SELECT id, crew_trade FROM crew_members WHERE id = $1', [crewMemberId]);
+  if (!crew) return 'Crew member not found';
+  if (!String(crew.crew_trade || '').trim()) return 'That crew member has no department (trade) set';
+  const { rows: [prod] } = await db.query('SELECT id FROM productions WHERE id = $1', [productionId]);
+  if (!prod) return 'Production not found';
+  return null;
+}
 
 // ─── GET /api/users — list all accounts with visible decrypted passwords (MD only) ──
 const listUsers = async (req, res) => {
   try {
     const { rows } = await db.query(
-      `SELECT id, email, full_name, role, is_active, display_password, created_at, updated_at
-       FROM users
-       ORDER BY full_name`
+      `SELECT u.id, u.email, u.full_name, u.role, u.is_active, u.display_password, u.created_at, u.updated_at,
+              u.crew_member_id, u.hod_production_id,
+              NULLIF(BTRIM(CONCAT(cm.first_name, ' ', cm.last_name)), '') AS hod_crew_name,
+              cm.crew_trade AS hod_department, p.name AS hod_production_name
+       FROM users u
+       LEFT JOIN crew_members cm ON cm.id = u.crew_member_id
+       LEFT JOIN productions  p  ON p.id  = u.hod_production_id
+       ORDER BY u.full_name`
     );
 
     const users = rows.map((u) => ({
@@ -33,7 +52,7 @@ const listUsers = async (req, res) => {
 
 // ─── POST /api/users — create a new account (MD only) ─────────────────────────
 const createUser = async (req, res) => {
-  const { email, password, full_name, role } = req.body;
+  const { email, password, full_name, role, crew_member_id, hod_production_id } = req.body;
 
   if (!email || !password || !full_name || !role)
     return res.status(400).json({ error: 'email, password, full_name, and role are required' });
@@ -45,6 +64,10 @@ const createUser = async (req, res) => {
     return res.status(400).json({ error: 'Password must be at least 8 characters' });
 
   try {
+    if (role === 'hod') {
+      const linkError = await validateHodLink(crew_member_id, hod_production_id);
+      if (linkError) return res.status(400).json({ error: linkError });
+    }
     const { rows: existing } = await db.query(
       'SELECT id FROM users WHERE email = $1',
       [email.toLowerCase().trim()]
@@ -55,10 +78,11 @@ const createUser = async (req, res) => {
     const display_password = encrypt(password);
 
     const { rows } = await db.query(
-      `INSERT INTO users (email, password_hash, display_password, full_name, role)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, email, full_name, role, is_active, created_at`,
-      [email.toLowerCase().trim(), password_hash, display_password, full_name, role]
+      `INSERT INTO users (email, password_hash, display_password, full_name, role, crew_member_id, hod_production_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING id, email, full_name, role, is_active, crew_member_id, hod_production_id, created_at`,
+      [email.toLowerCase().trim(), password_hash, display_password, full_name, role,
+        role === 'hod' ? crew_member_id : null, role === 'hod' ? hod_production_id : null]
     );
 
     res.status(201).json({
@@ -88,12 +112,13 @@ const createUser = async (req, res) => {
 
 // ─── PATCH /api/users/:id — update role / name / active status (MD only) ──────
 const updateUser = async (req, res) => {
-  const { full_name, role, is_active } = req.body;
+  const { full_name, role, is_active, crew_member_id, hod_production_id } = req.body;
+  const hodLinkGiven = crew_member_id !== undefined || hod_production_id !== undefined;
 
   if (role !== undefined && !VALID_ROLES.includes(role))
     return res.status(400).json({ error: `role must be one of: ${VALID_ROLES.join(', ')}` });
 
-  if (full_name === undefined && role === undefined && is_active === undefined)
+  if (full_name === undefined && role === undefined && is_active === undefined && !hodLinkGiven)
     return res.status(400).json({ error: 'No updatable fields provided' });
 
   // Prevent Warren from locking himself out by deactivating/demoting his own only-MD account
@@ -103,8 +128,23 @@ const updateUser = async (req, res) => {
     return res.status(400).json({ error: 'You cannot deactivate your own account' });
 
   try {
-    const { rows: [existing] } = await db.query('SELECT id, email, full_name, role, is_active FROM users WHERE id = $1', [req.params.id]);
+    const { rows: [existing] } = await db.query('SELECT id, email, full_name, role, is_active, crew_member_id, hod_production_id FROM users WHERE id = $1', [req.params.id]);
     if (!existing) return res.status(404).json({ error: 'User not found' });
+
+    // HOD link: required while the role is hod, cleared when the role changes away from hod.
+    const finalRole = role !== undefined ? role : existing.role;
+    let link = null; // [crew_member_id, hod_production_id] to write, or null for "leave unchanged"
+    if (finalRole === 'hod' && (hodLinkGiven || existing.role !== 'hod')) {
+      const crewId = crew_member_id !== undefined ? crew_member_id : existing.crew_member_id;
+      const prodId = hod_production_id !== undefined ? hod_production_id : existing.hod_production_id;
+      const linkError = await validateHodLink(crewId, prodId);
+      if (linkError) return res.status(400).json({ error: linkError });
+      link = [crewId, prodId];
+    } else if (finalRole !== 'hod' && (existing.crew_member_id || existing.hod_production_id)) {
+      link = [null, null];
+    } else if (finalRole !== 'hod' && hodLinkGiven) {
+      return res.status(400).json({ error: 'Only HOD logins are linked to a crew record and production' });
+    }
 
     const fields = [];
     const params = [];
@@ -112,11 +152,15 @@ const updateUser = async (req, res) => {
     if (full_name !== undefined) { fields.push(`full_name = $${i++}`); params.push(full_name); }
     if (role      !== undefined) { fields.push(`role = $${i++}`);      params.push(role); }
     if (is_active !== undefined) { fields.push(`is_active = $${i++}`); params.push(is_active); }
+    if (link) {
+      fields.push(`crew_member_id = $${i++}`);    params.push(link[0]);
+      fields.push(`hod_production_id = $${i++}`); params.push(link[1]);
+    }
     fields.push(`updated_at = NOW()`);
     params.push(req.params.id);
 
     const { rows: [updated] } = await db.query(
-      `UPDATE users SET ${fields.join(', ')} WHERE id = $${i} RETURNING id, email, full_name, role, is_active, display_password, created_at, updated_at`,
+      `UPDATE users SET ${fields.join(', ')} WHERE id = $${i} RETURNING id, email, full_name, role, is_active, crew_member_id, hod_production_id, display_password, created_at, updated_at`,
       params
     );
 

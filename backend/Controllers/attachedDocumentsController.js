@@ -73,4 +73,5 @@ module.exports = {
   role_contacts: createDocumentController('role_contact_documents', 'crew_role_contacts', 'role_contact_id'),
   containers: createDocumentController('container_documents', 'containers', 'container_id'),
   purchase_orders: createDocumentController('purchase_order_documents', 'purchase_orders', 'purchase_order_id'),
+  assets: createDocumentController('asset_documents', 'assets', 'asset_id'),
 };

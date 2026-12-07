@@ -55,3 +55,8 @@ export class PurchaseOrderDocument extends AttachedDocument {
   @JoinColumn({ name: 'purchase_order_id' })
   purchaseOrder: PurchaseOrder;
 }
+@Entity('asset_documents')
+export class AssetDocument extends AttachedDocument {
+  @Column({ name: 'asset_id', type: 'uuid' })
+  assetId: string;
+}
