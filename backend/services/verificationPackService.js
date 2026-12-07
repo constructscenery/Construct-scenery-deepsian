@@ -43,6 +43,15 @@ const readUploadedFile = async (url) => {
 
 const getExt = (filename) => (filename || '').toLowerCase().split('.').pop();
 
+// Decide by the file's content, not its name: phones often save a PNG as ".jpg" (and vice versa).
+const sniffType = (bytes, filename) => {
+  const b = Buffer.from(bytes.slice(0, 8));
+  if (b.slice(0, 4).toString('latin1') === '%PDF') return 'pdf';
+  if (b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF) return 'jpg';
+  if (b[0] === 0x89 && b.slice(1, 4).toString('latin1') === 'PNG') return 'png';
+  return getExt(filename);
+};
+
 // Draw a centred placeholder box on a blank A4 page
 const addPlaceholderPage = (doc, boldFont, font, ts, message) => {
   const { rgb } = getPdfLib();
@@ -108,15 +117,16 @@ const generateVerificationPack = async (timesheets, productionName) => {
 
     if (!isPAYE && hasInvoice) {
       try {
-        const fileBytes = await readUploadedFile(ts.invoice_attachment_url);
-        const ext       = getExt(ts.invoice_attachment_name);
+        // Own copy: small Node buffers share a memory pool, which pdf-lib's JPEG reader can misread.
+        const fileBytes = new Uint8Array(await readUploadedFile(ts.invoice_attachment_url));
+        const ext       = sniffType(fileBytes, ts.invoice_attachment_name || ts.invoice_attachment_url);
 
         if (ext === 'pdf') {
           const invPdf    = await PDFDocument.load(fileBytes);
           const invCopied = await merged.copyPages(invPdf, invPdf.getPageIndices());
           invCopied.forEach(p => merged.addPage(p));
           invoicePageCount += invCopied.length;
-        } else if (['jpg', 'jpeg', 'png'].includes(ext)) {
+        } else if (ext === 'jpg' || ext === 'png') {
           const imgPage = merged.addPage(A4);
           const img     = ext === 'png'
             ? await merged.embedPng(fileBytes)
@@ -131,6 +141,11 @@ const generateVerificationPack = async (timesheets, productionName) => {
             width:  scaledW,
             height: scaledH,
           });
+          invoicePageCount++;
+        } else if (ext === 'doc' || ext === 'docx') {
+          // Word can't be drawn into a PDF without an office suite on the server: say where it is.
+          const name = String(ts.invoice_attachment_name || 'invoice').replace(/[^\x20-\x7E]/g, '?');
+          addPlaceholderPage(merged, boldFont, font, ts, `Invoice is a Word document (${name.length > 50 ? `${name.slice(0, 47)}...` : name}) - open it from the timesheet in TheOffice.`);
           invoicePageCount++;
         } else {
           addPlaceholderPage(merged, boldFont, font, ts, `Invoice file type .${ext} cannot be embedded — please check manually.`);

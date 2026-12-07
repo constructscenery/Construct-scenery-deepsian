@@ -103,7 +103,7 @@ const attachInvoice = (id: string, formData: FormData) =>
   });
 
 // Same types/size the Attach Invoice dialog accepts
-const INVOICE_EXT = /\.(pdf|jpe?g|png)$/i;
+const INVOICE_EXT = /\.(pdf|jpe?g|png|docx?)$/i;  // PDF, JPEG, PNG or Word
 const INVOICE_MAX_BYTES = 25 * 1024 * 1024;
 const canAttachInvoice = (status: string) => status === 'distributed' || status === 'amendment_requested';
 const isFileDrag = (e: React.DragEvent) => Array.from(e.dataTransfer.types).includes('Files');
@@ -159,6 +159,14 @@ function getInitials(first = '', last = '') {
 const hasInvoice = (ts: { invoice_attachment_url: string | null }) =>
   ts.invoice_attachment_url != null;
 
+// Same rule as the timesheet PDF/emails: VAT applies to self-employed crew with a VAT number
+// (or a timesheet already carrying VAT). EmploymentStatus.PAYE never has VAT.
+type VatStatus = 'vat' | 'none' | 'paye';
+const vatStatus = (ts: { employment_status?: string | null; vat_registration_number?: string | null; vat?: string | null }): VatStatus =>
+  ts.employment_status === 'paye' ? 'paye'
+    : (ts.vat_registration_number || parseFloat(ts.vat ?? '0') > 0) ? 'vat' : 'none';
+const VAT_ORDER: Record<VatStatus, number> = { vat: 2, none: 1, paye: 0 };
+
 // ─── Attach Invoice Modal ─────────────────────────────────────────────────────
 
 interface AttachInvoiceModalProps {
@@ -184,6 +192,7 @@ function AttachInvoiceModal({ timesheetId, crewName, onClose, onAttached }: Atta
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!file) { setError('Please select a file.'); return; }
+    if (!INVOICE_EXT.test(file.name)) { setError('Invoices must be PDF, JPEG, PNG or Word.'); return; }
     setUploading(true);
     setError('');
     try {
@@ -220,13 +229,13 @@ function AttachInvoiceModal({ timesheetId, crewName, onClose, onAttached }: Atta
               {file ? (
                 <><CheckCircle2 size={20} className="text-green-500 mx-auto mb-2" /><p className="text-slate-700 text-sm font-medium">{file.name}</p><p className="text-slate-400 text-xs mt-0.5">Click to change file</p></>
               ) : (
-                <><Paperclip size={20} className="text-slate-300 mx-auto mb-2" /><p className="text-slate-600 text-sm font-medium">Drag &amp; drop or click to select</p><p className="text-slate-400 text-xs mt-0.5">PDF, JPG, PNG — max 25 MB</p></>
+                <><Paperclip size={20} className="text-slate-300 mx-auto mb-2" /><p className="text-slate-600 text-sm font-medium">Drag &amp; drop or click to select</p><p className="text-slate-400 text-xs mt-0.5">PDF, JPEG, PNG or Word — max 25 MB</p></>
               )}
             </div>
             <input
               ref={inputRef}
               type="file"
-              accept=".pdf,.jpg,.jpeg,.png"
+              accept=".pdf,.jpg,.jpeg,.png,.doc,.docx"
               className="hidden"
               onChange={e => setFile(e.target.files?.[0] ?? null)}
             />
@@ -931,7 +940,7 @@ export default function TimesheetsPage() {
   }, [openActionsMenu]);
 
   // Sorting state
-  type SortKey = 'name' | 'week_ending' | 'production' | 'trade_rank' | 'days_worked' | 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun' | 'ot_hours' | 'ot_amount' | 'net_amount' | 'invoice' | 'status';
+  type SortKey = 'name' | 'week_ending' | 'production' | 'trade_rank' | 'days_worked' | 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun' | 'ot_hours' | 'ot_amount' | 'net_amount' | 'vat' | 'invoice' | 'status';
   const [sortConfig, setSortConfig] = useState<{ key: SortKey, direction: 'asc' | 'desc' } | null>(null);
 
   // Load productions once
@@ -983,9 +992,11 @@ export default function TimesheetsPage() {
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
   }, [pathname, router]);
 
-  const loadSheets = useCallback(async () => {
+  // quiet = refresh after an action (upload, status change…): keep the table on screen so the page
+  // doesn't collapse to the skeleton and jump back to the top.
+  const loadSheets = useCallback(async (quiet = false) => {
     if (!selectedProd) return;
-    setLoading(true);
+    if (!quiet) setLoading(true);
     setError('');
     try {
       const data = await timesheetsApi.list({
@@ -1103,6 +1114,10 @@ export default function TimesheetsPage() {
         aVal = parseFloat(a.net_total_amount ?? a.gross_total ?? '0');
         bVal = parseFloat(b.net_total_amount ?? b.gross_total ?? '0');
         break;
+      case 'vat':
+        aVal = VAT_ORDER[vatStatus(a)];
+        bVal = VAT_ORDER[vatStatus(b)];
+        break;
       case 'invoice':
         aVal = hasInvoice(a) ? 1 : 0;
         bVal = hasInvoice(b) ? 1 : 0;
@@ -1199,7 +1214,7 @@ export default function TimesheetsPage() {
     setDropTargetId(null);
     const file = e.dataTransfer.files[0];
     if (!file || droppingId) return;
-    if (!INVOICE_EXT.test(file.name)) { alert('Invoices must be PDF, JPG or PNG.'); return; }
+    if (!INVOICE_EXT.test(file.name)) { alert('Invoices must be PDF, JPEG, PNG or Word.'); return; }
     if (file.size > INVOICE_MAX_BYTES) { alert('Invoice is over 25 MB.'); return; }
     if (hasInvoice(ts) && !confirm(`Replace the invoice already attached for ${name}?`)) return;
     setDroppingId(ts.id);
@@ -1207,7 +1222,7 @@ export default function TimesheetsPage() {
       const fd = new FormData();
       fd.append('invoice', file);
       await attachInvoice(ts.id, fd);
-      await loadSheets();
+      await loadSheets(true);
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Upload failed');
     } finally {
@@ -1228,7 +1243,7 @@ export default function TimesheetsPage() {
     setVerifying(id);
     try {
       await verifyTimesheet(id);
-      await loadSheets();
+      await loadSheets(true);
     } catch (err: unknown) {
       if ((err as { code?: string })?.code === 'INVOICE_REQUIRED') {
         // FB-06: offer "verify without invoice" with a reason instead of a dead-end alert
@@ -1250,7 +1265,7 @@ export default function TimesheetsPage() {
     try {
       await verifyTimesheet(overrideTarget.id, reason);
       setOverrideTarget(null);
-      await loadSheets();
+      await loadSheets(true);
     } catch (err: unknown) {
       setOverrideError(err instanceof Error ? err.message : 'Verify failed');
     } finally {
@@ -1273,7 +1288,7 @@ export default function TimesheetsPage() {
       };
       setBulkVerifyResult({ message: res.message, skipped: res.skipped.map(sk => ({ name: nameOf(sk.timesheet_id), reason: sk.reason })) });
       setSelectedIds(new Set());
-      await loadSheets();
+      await loadSheets(true);
     } catch (err: unknown) {
       setBulkVerifyResult({ message: err instanceof Error ? err.message : 'Bulk verify failed', skipped: [] });
     } finally {
@@ -1321,7 +1336,7 @@ export default function TimesheetsPage() {
       const noEmail     = data.results?.no_email        ?? [];
       setSelectedIds(new Set());
       setStatusFilter('all');
-      await loadSheets();
+      await loadSheets(true);
       let msg = `${sentCount} timesheet(s) distributed.`;
       if (noEmail.length)    msg += ` ${noEmail.length} had no email (status updated).`;
       if (failedNames.length) msg += ` Failed for: ${failedNames.join(', ')} — check status.`;
@@ -1485,7 +1500,7 @@ export default function TimesheetsPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? 'Failed to send timesheet');
       setPackMsg(data.message ?? 'Timesheet sent successfully');
-      loadSheets(); // Reload to reflect status change
+      loadSheets(true); // Reload to reflect status change
     } catch (err: unknown) {
       setPackMsg(err instanceof Error ? err.message : 'Failed to send timesheet');
     } finally {
@@ -1540,7 +1555,7 @@ export default function TimesheetsPage() {
           weekEndingDate={weekEndingISO}
           initialProductionId={selectedProd}
           onClose={() => setShowNewTs(false)}
-          onCreated={() => { setShowNewTs(false); loadSheets(); }}
+          onCreated={() => { setShowNewTs(false); loadSheets(true); }}
         />
       )}
       {attachModal && (
@@ -1548,7 +1563,7 @@ export default function TimesheetsPage() {
           timesheetId={attachModal.id}
           crewName={attachModal.name}
           onClose={() => setAttachModal(null)}
-          onAttached={() => { setAttachModal(null); loadSheets(); }}
+          onAttached={() => { setAttachModal(null); loadSheets(true); }}
         />
       )}
       {deleteTsModal && (
@@ -1558,7 +1573,7 @@ export default function TimesheetsPage() {
           onDeleted={() => {
             const name = `${deleteTsModal.first_name || ''} ${deleteTsModal.last_name || ''}`.trim() || 'Crew member';
             setDeleteTsModal(null);
-            loadSheets();
+            loadSheets(true);
             setPackMsg(`Timesheet for ${name} deleted successfully`);
           }}
         />
@@ -1592,7 +1607,7 @@ export default function TimesheetsPage() {
               setWeekEnding(newD);
             }
             setBulkMsg('Timesheets imported successfully');
-            loadSheets();
+            loadSheets(true);
           }}
         />
       )}
@@ -1986,6 +2001,7 @@ export default function TimesheetsPage() {
                   <SortableHeader label="OT Hrs" sortKey="ot_hours" align="center" className="w-14 px-1.5 py-2.5 border-l border-slate-100" />
                   <SortableHeader label="OT Amt" sortKey="ot_amount" align="center" className="w-16 px-1.5 py-2.5" />
                   <SortableHeader label="Net Amt" sortKey="net_amount" align="right" className="w-24 px-2 py-2.5" />
+                  <SortableHeader label="VAT" title="VAT registered (20% VAT added)" sortKey="vat" align="center" className="w-14 px-1.5 py-2.5" />
                   <SortableHeader label="Invoice" sortKey="invoice" align="center" className="w-14 px-1.5 py-2.5" />
                   <SortableHeader label="Status" sortKey="status" align="center" className="w-24 px-2 py-2.5" />
                   {canAct && <th className="w-24 px-2.5 py-2.5 text-xs font-normal text-slate-500 text-center whitespace-nowrap">Actions</th>}
@@ -1995,7 +2011,7 @@ export default function TimesheetsPage() {
                 {loading ? (
                   Array.from({ length: 5 }).map((_, i) => (
                     <tr key={i}>
-                      {Array.from({ length: canAct ? 19 : 17 }).map((_, j) => (
+                      {Array.from({ length: canAct ? 20 : 18 }).map((_, j) => (
                         <td key={j} className="px-3 py-4">
                           <div className="h-4 bg-slate-100 rounded animate-pulse w-full" />
                         </td>
@@ -2005,7 +2021,7 @@ export default function TimesheetsPage() {
                 ) : sortedSheets.length === 0 ? (
                   sheets.length === 0 ? (
                     <EmptyStateRow
-                      colSpan={canAct ? 19 : 17}
+                      colSpan={canAct ? 20 : 18}
                       icon={FileText}
                       title="No timesheets yet"
                       description={
@@ -2026,7 +2042,7 @@ export default function TimesheetsPage() {
                     />
                   ) : (
                     <EmptyStateRow
-                      colSpan={canAct ? 19 : 17}
+                      colSpan={canAct ? 20 : 18}
                       icon={AlertCircle}
                       title="No matching timesheets found"
                       description="No timesheets match your currently applied search criteria or filters."
@@ -2060,7 +2076,7 @@ export default function TimesheetsPage() {
                     const adHocAmt    = parseFloat(ts.ad_hoc_amount ?? '0') || 0;
                     const foodAmt     = parseFloat(ts.food_amount ?? '0') || 0;
                     const extrasTotal = otAmt + travelAmt + mileageAmt + perDiemAmt + adHocAmt + foodAmt;
-                    const colSpan     = canAct ? 19 : 17;
+                    const colSpan     = canAct ? 20 : 18;
 
                     const fmtAmt = (n: number) =>
                       `£${n.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -2146,6 +2162,11 @@ export default function TimesheetsPage() {
                             <p className="text-slate-900 font-normal text-sm">
                               {fmtAmt(netAmt)}
                             </p>
+                          </td>
+                          <td className="w-14 px-1.5 py-2.5 text-center whitespace-nowrap">
+                            {vatStatus(ts) === 'vat'
+                              ? <span className="text-xs px-1.5 py-0.5 rounded bg-slate-800 text-white dark:bg-blue-600" title="VAT registered — 20% VAT added">VAT</span>
+                              : <span className="text-xs text-slate-400" title={vatStatus(ts) === 'paye' ? 'PAYE — no VAT' : 'Not VAT registered'}>{vatStatus(ts) === 'paye' ? 'PAYE' : 'No VAT'}</span>}
                           </td>
                           <td className="w-14 px-1.5 py-2.5 text-center">
                             {droppingId === ts.id
