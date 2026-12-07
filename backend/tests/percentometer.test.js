@@ -1,7 +1,7 @@
 'use strict';
 /**
  * Percentometer controller tests
- * Tests: getRatios, calculate, updateRatio (versioned), getActuals
+ * Tests: getRatios, calculate, updateRatio (in place), getActuals
  */
 
 const request = require('supertest');
@@ -113,71 +113,38 @@ describe('POST /api/percentometer/calculate', () => {
 
 // ─── PATCH /api/percentometer/ratios/:id ─────────────────────────────────────
 describe('PATCH /api/percentometer/ratios/:id', () => {
-  test('MD updates ratio — creates new versioned row', async () => {
-    dbMock.respond({ rows: [], rowCount: 0 });  // BEGIN
-    // existing ratio
-    dbMock.respond([SAMPLE_RATIOS[0]]);
-    // other active ratios (sum = 0.58 so new 0.42 makes 1.00)
-    dbMock.respond(SAMPLE_RATIOS.slice(1).map(r => ({ percentage: r.percentage })));
-    // UPDATE old row (expire it)
-    dbMock.respond({ rows: [], rowCount: 1 });
-    // INSERT new versioned row
-    dbMock.respond([{ id: 'r1-new', cost_type: 'Carpenters', percentage: 0.42, effective_from: '2026-06-07' }]);
-    dbMock.respond({ rows: [], rowCount: 0 });  // COMMIT
+  // Deployed schemas have no effective_from/_to (migration 1786720649585): the ratio is updated in place.
+  const updated = { id: 'r1', cost_type: 'Carpenters', percentage: '0.4200' };
 
-    const res = await request(app)
-      .patch('/api/percentometer/ratios/r1')
-      .set(authHeader('md'))
-      .send({ percentage: 0.42 });
-
+  test.each([['md'], ['accountant'], ['coordinator']])('%s updates a ratio in place — 200', async (role) => {
+    dbMock.respond(SAMPLE_RATIOS, [updated]);   // active ratios, UPDATE … RETURNING
+    const res = await request(app).patch('/api/percentometer/ratios/r1').set(authHeader(role)).send({ percentage: 0.42 });
     expect(res.status).toBe(200);
-    expect(res.body.cost_type).toBe('Carpenters');
-    expect(res.body.percentage).toBe(0.42);
+    expect(res.body).toEqual(updated);
+    expect(dbMock.queries[0].sql).not.toMatch(/effective_to/);
+    expect(dbMock.queries[1].sql).toMatch(/UPDATE percentometer_ratios SET percentage/);
+    expect(dbMock.queries[1].params).toEqual([0.42, 'r1']);
   });
 
-  test('Accountant can also update ratio — 200', async () => {
-    dbMock.respond({ rows: [], rowCount: 0 });  // BEGIN
-    dbMock.respond([SAMPLE_RATIOS[0]]);
-    dbMock.respond(SAMPLE_RATIOS.slice(1).map(r => ({ percentage: r.percentage })));
-    dbMock.respond({ rows: [], rowCount: 1 });
-    dbMock.respond([{ id: 'r1-new', cost_type: 'Carpenters', percentage: 0.42, effective_from: '2026-06-07' }]);
-    dbMock.respond({ rows: [], rowCount: 0 });  // COMMIT
-
-    const res = await request(app)
-      .patch('/api/percentometer/ratios/r1')
-      .set(authHeader('accountant'))
-      .send({ percentage: 0.42 });
-
+  test('superseded rows (effective_to set) are not treated as active', async () => {
+    dbMock.respond([...SAMPLE_RATIOS, { id: 'old', cost_type: 'Carpenters', percentage: 0.4, effective_to: '2026-04-05' }], [updated]);
+    const res = await request(app).patch('/api/percentometer/ratios/r1').set(authHeader('md')).send({ percentage: 0.42 });
     expect(res.status).toBe(200);
   });
 
-  test('Coordinator updates ratio — 200', async () => {
-    dbMock.respond({ rows: [], rowCount: 0 });  // BEGIN
-    dbMock.respond([SAMPLE_RATIOS[0]]);          // find current ratio
-    dbMock.respond(SAMPLE_RATIOS.slice(1).map(r => ({ percentage: r.percentage }))); // the OTHER active ratios (for sum check)
-    dbMock.respond({ rows: [], rowCount: 1 });  // UPDATE old row (effective_to)
-    dbMock.respond([{ ...SAMPLE_RATIOS[0], id: 'r-new', percentage: '0.4200', effective_to: null }]); // INSERT new row
-    dbMock.respond({ rows: [], rowCount: 0 });  // COMMIT
-
-    const res = await request(app)
-      .patch('/api/percentometer/ratios/r1')
-      .set(authHeader('coordinator'))
-      .send({ percentage: 0.42 });
-    expect(res.status).toBe(200);
-  });
-
-  test('Ratios not summing to 100% → 400', async () => {
-    dbMock.respond([SAMPLE_RATIOS[0]]);
+  test('Ratios not summing to 100% → 400, nothing written', async () => {
+    dbMock.respond(SAMPLE_RATIOS);
     // others sum to 0.58, new value 0.50 → total 1.08 ≠ 1.00
-    dbMock.respond(SAMPLE_RATIOS.slice(1).map(r => ({ percentage: r.percentage })));
-
-    const res = await request(app)
-      .patch('/api/percentometer/ratios/r1')
-      .set(authHeader('md'))
-      .send({ percentage: 0.50 });
-
+    const res = await request(app).patch('/api/percentometer/ratios/r1').set(authHeader('md')).send({ percentage: 0.50 });
     expect(res.status).toBe(400);
     expect(res.body.error).toContain('sum');
+    expect(dbMock.queries).toHaveLength(1);
+  });
+
+  test('Unknown ratio → 404', async () => {
+    dbMock.respond(SAMPLE_RATIOS);
+    const res = await request(app).patch('/api/percentometer/ratios/nope').set(authHeader('md')).send({ percentage: 0.42 });
+    expect(res.status).toBe(404);
   });
 
   test('Invalid percentage value → 400', async () => {

@@ -40,21 +40,15 @@ const parseAtlPct = (value) => {
   return Number.isFinite(n) && n >= 0 && n < 100 ? n : null;
 };
 
-/** Active ratios only (F-A: historical versions have effective_to set). Falls back to the defaults. */
+/**
+ * Active ratios only (F-A: historical versions have effective_to set). Falls back to the defaults.
+ * One query that works with or without effective_to: deployed databases don't have the column
+ * (migration 1786720649585), and a failing query would abort the caller's transaction.
+ */
 const getActiveRatios = async (client = db) => {
-  try {
-    const { rows } = await client.query(
-      `SELECT * FROM percentometer_ratios WHERE effective_to IS NULL ORDER BY percentage DESC, cost_type`
-    );
-    return rows.length ? rows : DEFAULT_RATIOS;
-  } catch (err) {
-    // Very old schema without effective_to: every row is active.
-    if (err.code === '42703') {
-      const { rows } = await client.query('SELECT * FROM percentometer_ratios ORDER BY percentage DESC, cost_type');
-      return rows.length ? rows : DEFAULT_RATIOS;
-    }
-    throw err;
-  }
+  const { rows } = await client.query('SELECT * FROM percentometer_ratios ORDER BY percentage DESC, cost_type');
+  const active = rows.filter(r => r.effective_to == null);
+  return active.length ? active : DEFAULT_RATIOS;
 };
 
 const getAtlPct = async (client = db) => {

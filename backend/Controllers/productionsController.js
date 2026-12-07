@@ -16,6 +16,7 @@ const parseBudget = (raw) => {
   return { value };
 };
 const { withFinalCostReport } = require('../services/historicalCostReportService');
+const { getActiveRatios } = require('../services/percentometerCalc');
 
 // ─── Helper ───────────────────────────────────────────────────────────────────
 const calcSetCountdown = (sets = []) => {
@@ -465,11 +466,7 @@ const runPostProductionPercentometer = async (productionId, attempt = 1) => {
        ON CONFLICT DO NOTHING`,
       [productionId]
     );
-    // Also keep legacy JSONB field for backward compat
-    await db.query(
-      `UPDATE productions SET post_production_percentometer = $1 WHERE id = $2`,
-      [JSON.stringify({ status: 'processing' }), productionId]
-    );
+    // (productions.post_production_percentometer is not written: it is DECIMAL on deployed schemas and nothing reads it.)
 
     // Pull data from cost_report_entries (source of truth since Cost Report module)
     const [{ rows: labourRows }, { rows: supplierRows }, { rows: ratioRows }] = await Promise.all([
@@ -486,9 +483,8 @@ const runPostProductionPercentometer = async (productionId, attempt = 1) => {
          WHERE production_id = $1 AND entry_type = 'supplier' AND deleted_at IS NULL`,
         [productionId]
       ),
-      db.query(
-        `SELECT cost_type, percentage FROM percentometer_ratios WHERE effective_to IS NULL`
-      ),
+      // Schema-safe: deployed percentometer_ratios has no effective_to (migration 1786720649585).
+      getActiveRatios().then(rows => ({ rows })),
     ]);
 
     const materialsTotal = parseFloat(supplierRows[0]?.total || 0);
@@ -529,12 +525,6 @@ const runPostProductionPercentometer = async (productionId, attempt = 1) => {
         [productionId, r.cost_type, actualAmount, actualPct, grandTotal]
       );
     }
-
-    // Legacy JSONB field
-    await db.query(
-      `UPDATE productions SET post_production_percentometer = $1 WHERE id = $2`,
-      [JSON.stringify({ status: 'complete', grand_total: grandTotal, computed_at: new Date().toISOString() }), productionId]
-    );
   } catch (err) {
     console.error(`Percentometer job attempt ${attempt} failed for ${productionId}:`, err.message);
     if (attempt < 3) {
@@ -544,10 +534,6 @@ const runPostProductionPercentometer = async (productionId, attempt = 1) => {
       await db.query(
         `INSERT INTO percentometer_actuals (production_id, status, error_message) VALUES ($1,'failed',$2)`,
         [productionId, err.message]
-      ).catch(() => {});
-      await db.query(
-        `UPDATE productions SET post_production_percentometer = $1 WHERE id = $2`,
-        [JSON.stringify({ status: 'failed', error: err.message }), productionId]
       ).catch(() => {});
     }
   }

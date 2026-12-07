@@ -52,9 +52,9 @@ const calculate = async (req, res) => {
   }
 };
 
-// ─── PATCH /api/percentometer/ratios/:id  (MD only) ──────────────────────────
-// Creates a new versioned row — never updates in place.
-// Closes the previous active row for that cost_type by setting effective_to = today.
+// ─── PATCH /api/percentometer/ratios/:id ─────────────────────────────────────
+// Updates one active ratio in place (deployed schemas have no effective_from/_to versioning —
+// migration 1786720649585 — and the Forecasting ratio editor replaces the whole set the same way).
 // All ratios must still sum to 100% after the update.
 const updateRatio = async (req, res) => {
   const role = req.user?.role;
@@ -67,51 +67,26 @@ const updateRatio = async (req, res) => {
   if (isNaN(newPct) || newPct <= 0 || newPct >= 1)
     return res.status(400).json({ error: 'percentage must be a decimal between 0 and 1 (e.g. 0.42 for 42%)' });
 
-  const client = await db.connect();
   try {
-    await client.query('BEGIN');
-
-    const { rows: [existing] } = await client.query(
-      'SELECT * FROM percentometer_ratios WHERE id = $1 AND effective_to IS NULL',
-      [req.params.id]
-    );
+    const active = await percentometer.getActiveRatios();
+    const existing = active.find(r => r.id && r.id === req.params.id);
     if (!existing) return res.status(404).json({ error: 'Active ratio not found' });
 
     // Check that all other active ratios + new value sum to ~100%
-    const { rows: others } = await client.query(
-      'SELECT percentage FROM percentometer_ratios WHERE effective_to IS NULL AND id != $1',
-      [req.params.id]
-    );
-    const otherSum = others.reduce((s, r) => s + parseFloat(r.percentage), 0);
+    const otherSum = active.filter(r => r.id !== req.params.id).reduce((s, r) => s + parseFloat(r.percentage), 0);
     if (Math.abs(otherSum + newPct - 1.0) > 0.005)
       return res.status(400).json({
         error: `Ratios must sum to 100%. Current others sum: ${(otherSum * 100).toFixed(1)}%, new value: ${(newPct * 100).toFixed(1)}%. Total would be ${((otherSum + newPct) * 100).toFixed(1)}%.`,
       });
 
-    const today = new Date().toISOString().split('T')[0];
-
-    // Close the current row
-    await client.query(
-      'UPDATE percentometer_ratios SET effective_to = $1 WHERE id = $2',
-      [today, req.params.id]
+    const { rows: [row] } = await db.query(
+      'UPDATE percentometer_ratios SET percentage = $1 WHERE id = $2 RETURNING id, cost_type, percentage',
+      [newPct, req.params.id]
     );
-
-    // Insert new versioned row
-    const { rows: [newRow] } = await client.query(
-      `INSERT INTO percentometer_ratios (cost_type, percentage, effective_from)
-       VALUES ($1,$2,$3)
-       RETURNING id, cost_type, percentage, effective_from, effective_to`,
-      [existing.cost_type, newPct, today]
-    );
-
-    await client.query('COMMIT');
-    res.json(newRow);
+    res.json(row);
   } catch (err) {
-    await client.query('ROLLBACK');
     console.error('updateRatio:', err);
     res.status(500).json({ error: err.message });
-  } finally {
-    client.release();
   }
 };
 
@@ -140,9 +115,7 @@ const getActuals = async (req, res) => {
       return res.json({ status: 'failed', error: firstRow.error_message });
 
     // Fetch current ratios for side-by-side comparison
-    const { rows: ratios } = await db.query(
-      'SELECT cost_type, percentage FROM percentometer_ratios WHERE effective_to IS NULL'
-    );
+    const ratios = await percentometer.getActiveRatios(); // schema-safe (no effective_to on deployed DBs)
     const ratioMap = Object.fromEntries(ratios.map(r => [r.cost_type, parseFloat(r.percentage)]));
 
     const grandTotal = parseFloat(firstRow.grand_total || 0);

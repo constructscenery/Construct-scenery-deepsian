@@ -87,9 +87,15 @@ describe('FB-07 Percentometer API', () => {
     expect(res.body.known_cost).toBe(170050);
     expect(res.body.total_estimated_job_cost).toBeCloseTo(539841.27, 2);
     expect(res.body.crew).toHaveLength(3);
-    expect(dbMock.queries[0].sql).toMatch(/effective_to IS NULL/);   // F-A: history excluded
+    expect(dbMock.queries[0].sql).not.toMatch(/effective_to/);   // works on deployed schemas (no effective_to column)
   });
 
+  test('superseded ratio versions (effective_to set) are left out of the calculation', async () => {
+    dbMock.respond([{ cost_type: 'Carpenters', percentage: 0.42, effective_to: null }, { cost_type: 'Carpenters', percentage: 0.84, effective_to: '2026-01-01' }, { cost_type: 'Painters', percentage: 0.58 }], [{ value: 0 }]);
+    const res = await request(app).post('/api/forecasting/percentometer/calculate').set(authHeader('md')).send({ known_cost: 42000 });
+    expect(res.status).toBe(200);
+    expect(res.body.total_estimated_job_cost).toBe(100000);
+  });
   test('ATL override in the body wins over the setting; bad body → 400', async () => {
     dbMock.respond([]);
     let res = await request(app).post('/api/forecasting/percentometer/calculate')
