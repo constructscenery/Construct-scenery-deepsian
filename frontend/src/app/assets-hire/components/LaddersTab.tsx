@@ -55,7 +55,8 @@ export default function LaddersTab({ isCoordinatorOrMD }: { isCoordinatorOrMD: b
   const [inspectTarget, setInspectTarget] = useState<Ladder | null>(null);
   // Return to service (MD / Coordinator) + inspection history
   const { user } = useAuth();
-  const canClear = user?.role === 'managing_director' || user?.role === 'construction_coordinator';
+  // Return to service: MD, Accountant and Coordinator (Warren, 8 Dec 2026) — not guests.
+  const canClear = ['managing_director', 'construction_accountant', 'construction_coordinator'].includes(user?.role ?? '');
   const [clearTarget, setClearTarget] = useState<Ladder | null>(null);
   const [eventsTarget, setEventsTarget] = useState<{ ladder: Ladder; events: LadderEvent[] | null } | null>(null);
   const openEvents = (l: Ladder) => {

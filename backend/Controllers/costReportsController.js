@@ -61,6 +61,8 @@ const groupLabourByWeekAndTrade = (labourEntries) => {
       net_total:   parseFloat(e.net_amount   || 0),
       vat:         parseFloat(e.vat          || 0),
       grand_total: parseFloat(e.gross_amount || 0),
+      // Draft from HOD attendance (no timesheet yet) — attendanceCostService
+      ...(e.source_type === 'attendance' ? { attendance: true, days: e.total_days, ot_hours: e.ot_hours } : {}),
     });
   });
   return Object.values(byWeek)

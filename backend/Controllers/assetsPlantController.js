@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const db = require('../config/db');
 const fileStorage = require('../services/fileStorage');
 const { MAX_BARCODE, UUID_RE, cleanBarcode, findBarcodeOwner, barcodeTakenMessage } = require('../services/barcodes');
+const { logAudit } = require('../services/auditService');
 
 const PHOTO_MIME_TYPES = ['image/jpeg', 'image/png'];
 const MAX_LOCATION = 255;
@@ -17,6 +18,38 @@ function validateTrackingFields({ barcode, location, last_service_date }) {
   if (last_service_date && !/^\d{4}-\d{2}-\d{2}$/.test(String(last_service_date))) return 'Last service date must be YYYY-MM-DD';
   return null;
 }
+
+// ─── Managed location list (Warren, 8 Dec: maintained by the accountant and coordinator) ──────────
+// Until migration 1796639719115 has created asset_locations, fall back to the locations in use and
+// accept any location (previous behaviour). Always read with the pool, never inside a transaction.
+const UNKNOWN_LOCATION = 'That location is not on the location list — ask the office (Ben or Sian) to add it.';
+const loadLocations = async ({ all = false } = {}) => {
+  try {
+    const { rows } = await db.query(
+      `SELECT l.id, l.name, l.is_active,
+              (SELECT COUNT(*)::int FROM assets a WHERE LOWER(BTRIM(a.location)) = LOWER(BTRIM(l.name))) AS asset_count
+       FROM asset_locations l ${all ? '' : 'WHERE l.is_active'}
+       ORDER BY LOWER(l.name)`
+    );
+    return { managed: true, rows };
+  } catch (err) {
+    if (err.code !== '42P01') throw err; // undefined_table: migration not run yet
+    const { rows } = await db.query(
+      `SELECT DISTINCT BTRIM(location) AS name FROM (
+         SELECT location FROM assets  WHERE location IS NOT NULL
+         UNION ALL
+         SELECT location FROM ladders WHERE location IS NOT NULL
+       ) l WHERE BTRIM(location) <> '' ORDER BY 1`
+    );
+    return { managed: false, rows: rows.map(r => ({ id: null, name: r.name, is_active: true, asset_count: null })) };
+  }
+};
+/** Canonical name of an active listed location, or null. Anything goes until the list exists. */
+const resolveLocation = async (name) => {
+  const { managed, rows } = await loadLocations();
+  if (!managed) return cleanText(name);
+  return rows.find(r => sameLocation(r.name, name))?.name ?? null;
+};
 
 // GET /api/assets-plant
 const getAssets = async (req, res) => {
@@ -76,6 +109,11 @@ const createAsset = async (req, res) => {
       const owner = await findBarcodeOwner(db, code);
       if (owner) return res.status(409).json({ error: barcodeTakenMessage(code, owner) });
     }
+    let createLocation = cleanText(location) || null;
+    if (createLocation) {
+      createLocation = await resolveLocation(createLocation);
+      if (!createLocation) return res.status(400).json({ error: UNKNOWN_LOCATION, code: 'UNKNOWN_LOCATION' });
+    }
     const { rows } = await db.query(
       `INSERT INTO assets (
         name, category, description, make, model, serial_number, purchase_date, cost, condition, assigned_to, assignment_type,
@@ -98,7 +136,7 @@ const createAsset = async (req, res) => {
         depreciation ? JSON.stringify(depreciation) : null,
         notes ? notes.trim() : null,
         code || null,
-        cleanText(location) || null,
+        createLocation,
         last_service_date || null,
       ]
     );
@@ -137,7 +175,16 @@ const updateAsset = async (req, res) => {
   const invalid = validateTrackingFields({ barcode, location, last_service_date });
   if (invalid) return res.status(400).json({ error: invalid });
   const code = barcode !== undefined ? cleanBarcode(barcode) : undefined;
-  const newLocation = location !== undefined ? (cleanText(location) || null) : undefined;
+  let newLocation = location !== undefined ? (cleanText(location) || null) : undefined;
+  if (newLocation) {
+    // A legacy location already on this asset can stay; a new one must be on the list.
+    const { rows: [before] } = await db.query('SELECT location FROM assets WHERE id = $1', [id]).catch(() => ({ rows: [] }));
+    if (!before || !sameLocation(newLocation, before.location)) {
+      const listed = await resolveLocation(newLocation);
+      if (!listed) return res.status(400).json({ error: UNKNOWN_LOCATION, code: 'UNKNOWN_LOCATION' });
+      newLocation = listed;
+    }
+  }
 
   const client = await db.connect();
   try {
@@ -232,20 +279,85 @@ const deleteAsset = async (req, res) => {
   }
 };
 
-// ─── GET /api/assets-plant/locations — known locations for the pick list ─────
-const getLocations = async (_req, res) => {
+// ─── GET /api/assets-plant/locations[?all=true] — the managed location list ─────
+// locations: active names for the pick list. items (all=true): every location with its asset count,
+// for the office to maintain. managed=false until migration 1796639719115 has run.
+const getLocations = async (req, res) => {
   try {
-    const { rows } = await db.query(
-      `SELECT DISTINCT BTRIM(location) AS location FROM (
-         SELECT location FROM assets  WHERE location IS NOT NULL
-         UNION ALL
-         SELECT location FROM ladders WHERE location IS NOT NULL
-       ) l WHERE BTRIM(location) <> '' ORDER BY 1`
-    );
-    res.json({ locations: rows.map(r => r.location) });
+    const { managed, rows } = await loadLocations({ all: req.query.all === 'true' });
+    res.json({ locations: rows.filter(r => r.is_active).map(r => r.name), items: rows, managed });
   } catch (err) {
     console.error('getLocations error:', err);
     res.status(500).json({ error: 'Unable to load locations' });
+  }
+};
+
+const locationError = (name) => {
+  if (!name) return 'Enter a location name';
+  if (name.length > MAX_LOCATION) return `Location must be ${MAX_LOCATION} characters or fewer`;
+  return null;
+};
+
+// POST /api/assets-plant/locations  { name } — MD, accountant, coordinator (policies.json)
+const createLocation = async (req, res) => {
+  const name = cleanText(req.body?.name);
+  const invalid = locationError(name);
+  if (invalid) return res.status(400).json({ error: invalid });
+  try {
+    const { rows: [location] } = await db.query(
+      'INSERT INTO asset_locations (name, created_by) VALUES ($1, $2) RETURNING id, name, is_active',
+      [name, req.user?.id || null]
+    );
+    await logAudit({ userId: req.user?.id, userName: req.user?.full_name, userRole: req.user?.role, category: 'assets',
+      action: 'asset_location_created', entityType: 'asset_location', entityId: location.id, details: name });
+    res.status(201).json({ location: { ...location, asset_count: 0 } });
+  } catch (err) {
+    if (err.code === '23505') return res.status(409).json({ error: `"${name}" is already on the location list` });
+    if (err.code === '42P01') return res.status(503).json({ error: 'The location list is not set up yet — run the database migration.' });
+    console.error('createLocation error:', err);
+    res.status(500).json({ error: 'Unable to add the location' });
+  }
+};
+
+// PATCH /api/assets-plant/locations/:locationId  { name?, is_active? }
+// Renaming also renames it on every asset and ladder at that location (movement history keeps the old name).
+const updateLocation = async (req, res) => {
+  const { locationId } = req.params;
+  if (!UUID_RE.test(String(locationId))) return res.status(400).json({ error: 'Invalid location' });
+  const { name: rawName, is_active } = req.body || {};
+  const name = rawName !== undefined ? cleanText(rawName) : undefined;
+  if (name !== undefined) { const invalid = locationError(name); if (invalid) return res.status(400).json({ error: invalid }); }
+  if (is_active !== undefined && typeof is_active !== 'boolean') return res.status(400).json({ error: 'is_active must be true or false' });
+  if (name === undefined && is_active === undefined) return res.status(400).json({ error: 'Nothing to change' });
+
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows: [current] } = await client.query('SELECT * FROM asset_locations WHERE id = $1 FOR UPDATE', [locationId]);
+    if (!current) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Location not found' }); }
+    let renamed = 0;
+    if (name !== undefined && name !== current.name) {
+      await client.query('UPDATE asset_locations SET name = $1, updated_at = NOW() WHERE id = $2', [name, locationId]);
+      const a = await client.query('UPDATE assets  SET location = $1, updated_at = NOW() WHERE LOWER(BTRIM(location)) = LOWER(BTRIM($2))', [name, current.name]);
+      const l = await client.query('UPDATE ladders SET location = $1 WHERE LOWER(BTRIM(location)) = LOWER(BTRIM($2))', [name, current.name]);
+      renamed = a.rowCount + l.rowCount;
+    }
+    if (is_active !== undefined && is_active !== current.is_active) {
+      await client.query('UPDATE asset_locations SET is_active = $1, updated_at = NOW() WHERE id = $2', [is_active, locationId]);
+    }
+    const { rows: [location] } = await client.query('SELECT id, name, is_active FROM asset_locations WHERE id = $1', [locationId]);
+    await logAudit({ client, userId: req.user?.id, userName: req.user?.full_name, userRole: req.user?.role, category: 'assets',
+      action: 'asset_location_updated', entityType: 'asset_location', entityId: locationId,
+      details: `${current.name}${name !== undefined && name !== current.name ? ` → ${name}` : ''}${is_active !== undefined ? (is_active ? ' (active)' : ' (hidden)') : ''}` });
+    await client.query('COMMIT');
+    res.json({ location, records_renamed: renamed });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    if (err.code === '23505') return res.status(409).json({ error: `"${name}" is already on the location list` });
+    console.error('updateLocation error:', err);
+    res.status(500).json({ error: 'Unable to update the location' });
+  } finally {
+    client.release();
   }
 };
 
@@ -269,6 +381,16 @@ const moveAsset = async (req, res) => {
     if (m.asset_id !== id) return res.status(409).json({ error: 'request_id was already used for another asset' });
     return res.json({ message: 'Asset moved', movement: m, replayed: true });
   };
+
+  // The destination must be on the managed location list (canonical spelling is stored).
+  let dest;
+  try {
+    dest = await resolveLocation(to);
+    if (!dest) return (await replay()) || res.status(400).json({ error: UNKNOWN_LOCATION, code: 'UNKNOWN_LOCATION' });
+  } catch (err) {
+    console.error('moveAsset location check error:', err);
+    return res.status(500).json({ error: 'Not saved. Check the connection and try again.' });
+  }
 
   const client = await db.connect();
   let released = false;
@@ -294,16 +416,16 @@ const moveAsset = async (req, res) => {
       done();
       return res.status(409).json({ error: 'This asset was moved by someone else. Check the new location and confirm again.', code: 'MOVED', current_location: asset.location });
     }
-    if (sameLocation(to, asset.location)) {
+    if (sameLocation(dest, asset.location)) {
       await client.query('ROLLBACK');
       done();
       return res.status(400).json({ error: 'The asset is already at that location' });
     }
-    await client.query('UPDATE assets SET location = $1, updated_at = NOW() WHERE id = $2', [to, id]);
+    await client.query('UPDATE assets SET location = $1, updated_at = NOW() WHERE id = $2', [dest, id]);
     const { rows: [movement] } = await client.query(
       `INSERT INTO asset_movements (asset_id, from_location, to_location, source, moved_by, moved_by_name, request_id)
        VALUES ($1, $2, $3, 'scanner', $4, $5, $6) RETURNING *`, // AssetMovementSource.SCANNER
-      [id, asset.location, to, req.user?.id || null, req.user?.full_name || null, request_id]
+      [id, asset.location, dest, req.user?.id || null, req.user?.full_name || null, request_id]
     );
     await client.query('COMMIT');
     done();
@@ -389,7 +511,9 @@ const deleteImage = async (req, res) => {
 };
 
 module.exports = {
-  getLocations, moveAsset, getMovements, uploadImage, viewImage, deleteImage,
+  getLocations,
+  createLocation,
+  updateLocation, moveAsset, getMovements, uploadImage, viewImage, deleteImage,
   getAssets,
   getAssetById,
   createAsset,

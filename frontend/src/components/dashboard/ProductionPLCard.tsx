@@ -15,7 +15,8 @@ const gbp = (n: number) =>
 
 const labourTip = (p: ProductionPLItem) =>
   `Paid through pay runs: ${gbp(p.labour_booked)}\nNot yet paid (incl. drafts): ${gbp(p.labour_unbooked)}` +
-  (p.draft_timesheets ? `\n${p.draft_timesheets} draft timesheet${p.draft_timesheets === 1 ? '' : 's'} included` : '');
+  (p.draft_timesheets ? `\n${p.draft_timesheets} draft timesheet${p.draft_timesheets === 1 ? '' : 's'} included` : '') +
+  (p.labour_attendance ? `\nIncludes ${gbp(p.labour_attendance)} from attendance not yet on a timesheet` : '');
 
 const materialsTip = (p: ProductionPLItem) =>
   `Purchase orders: ${gbp(p.materials_po)} (approved ${gbp(p.materials_po_approved)})\nPlant & hire: ${gbp(p.materials_hire)}`;

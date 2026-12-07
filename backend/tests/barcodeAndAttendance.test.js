@@ -45,10 +45,30 @@ describe('scanner lookup', () => {
 
 describe('asset routes', () => {
   test('/locations is not treated as an asset id', async () => {
-    dbMock.respond([{ location: 'Bay 3' }]);
+    dbMock.respond([{ id: ID, name: 'Bay 3', is_active: true, asset_count: 2 }]);
     const res = await request(app).get('/api/assets-plant/locations').set(authHeader('coordinator'));
     expect(res.status).toBe(200);
     expect(res.body.locations).toEqual(['Bay 3']);
+    expect(res.body.managed).toBe(true);
+  });
+  test.each(['md', 'accountant', 'coordinator'])('%s can add to the location list', async role => {
+    dbMock.respond([{ id: ID, name: 'Bay 9', is_active: true }], []);
+    const res = await request(app).post('/api/assets-plant/locations').set(authHeader(role)).send({ name: '  Bay 9 ' });
+    expect(res.status).toBe(201);
+    expect(dbMock.queries[0].params[0]).toBe('Bay 9');
+  });
+  test.each(['guest', 'hod'])('%s cannot change the location list', async role => {
+    expect((await request(app).post('/api/assets-plant/locations').set(authHeader(role)).send({ name: 'X' })).status).toBe(403);
+    expect((await request(app).patch(`/api/assets-plant/locations/${ID}`).set(authHeader(role)).send({ is_active: false })).status).toBe(403);
+  });
+  test('blank location name → 400', async () => {
+    expect((await request(app).post('/api/assets-plant/locations').set(authHeader('md')).send({ name: '  ' })).status).toBe(400);
+  });
+  test('a move to a location that is not on the list is refused', async () => {
+    dbMock.respond([{ id: ID, name: 'Bay 3', is_active: true, asset_count: 0 }], []);   // list, no earlier movement
+    const res = await request(app).post(`/api/assets-plant/${ID}/move`).set(authHeader('coordinator')).send({ to_location: 'Somewhere', request_id: RQ });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('UNKNOWN_LOCATION');
   });
   test('guest cannot move an asset', async () => {
     const res = await request(app).post(`/api/assets-plant/${ID}/move`).set(authHeader('guest')).send({ to_location: 'Bay', request_id: RQ });
@@ -75,12 +95,12 @@ describe('asset routes', () => {
 });
 
 describe('ladder inspection & clearance permissions', () => {
-  test.each(['md', 'coordinator'])('%s may return a ladder to service', async role => {
+  test.each(['md', 'accountant', 'coordinator'])('%s may return a ladder to service', async role => {
     const res = await request(app).post(`/api/ladders/${ID}/clear`).set(authHeader(role)).send({ request_id: RQ });
     expect(res.status).toBe(400); // reached the controller: reason is required
     expect(res.body.error).toMatch(/reason/);
   });
-  test.each(['accountant', 'guest', 'hod'])('%s may NOT return a ladder to service', async role => {
+  test.each(['guest', 'hod'])('%s may NOT return a ladder to service', async role => {
     expect((await request(app).post(`/api/ladders/${ID}/clear`).set(authHeader(role)).send({ reason: 'x', request_id: RQ })).status).toBe(403);
   });
   test('accountant can record an inspection (fail needs notes)', async () => {

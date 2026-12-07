@@ -7,6 +7,8 @@ const { upload } = require('../Middleware/upload');
 // Uses the roles defined in policies.json under '/assets-plant'
 // NOTE: /locations BEFORE /:id so it isn't matched as an id.
 router.get('/locations', assetsPlantController.getLocations);
+router.post('/locations', assetsPlantController.createLocation);
+router.patch('/locations/:locationId', assetsPlantController.updateLocation);
 router.get('/', assetsPlantController.getAssets);
 router.get('/:id', assetsPlantController.getAssetById);
 router.post('/', assetsPlantController.createAsset);

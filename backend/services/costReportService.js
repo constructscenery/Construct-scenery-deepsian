@@ -9,6 +9,7 @@
  * entry_type = 'labour'   → written on pay run processing (recordWeeklyLabour)
  * deleted_at IS NOT NULL  → soft-deleted; excluded from all live reads
  */
+const { getAttendanceLabour, getAttendanceLabourTotals } = require('./attendanceCostService');
 
 // ─── Write: PO approval ───────────────────────────────────────────────────────
 const recordSupplierCost = async (po, client) => {
@@ -99,9 +100,13 @@ const getLabourCosts = async (productionId, filters = {}, db) => {
   );
   if (!filters.include_unbooked) return rows;
 
-  const unbooked = await getUnbookedLabour(productionId, filters, db);
+  // Attendance days not on a timesheet yet show as draft labour too (attendanceCostService).
+  const [unbooked, attendance] = await Promise.all([
+    getUnbookedLabour(productionId, filters, db),
+    getAttendanceLabour(db, [productionId], filters),
+  ]);
   const day = d => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d || ''));
-  return [...rows, ...unbooked].sort((a, b) =>
+  return [...rows, ...unbooked, ...attendance].sort((a, b) =>
     day(b.week_ending_date).localeCompare(day(a.week_ending_date))
     || String(a.trade || '').localeCompare(String(b.trade || ''))
     || String(a.last_name || '').localeCompare(String(b.last_name || ''))
@@ -171,7 +176,8 @@ const getUnbookedLabourTotal = async (productionId, asAtDate, db) => {
     `SELECT COALESCE(SUM(t.gross_total), 0) AS total FROM timesheets t WHERE ${UNBOOKED_TIMESHEET_SQL}${asAt}`,
     params
   );
-  return parseFloat(r?.total || 0);
+  const attendance = await getAttendanceLabourTotals(db, [productionId], asAtDate ? { as_at_date: asAtDate } : {});
+  return r2(parseFloat(r?.total || 0) + (attendance.get(productionId) || 0));
 };
 
 // ─── Read: hire equipment costs ──────────────────────────────────────────────

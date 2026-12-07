@@ -16,11 +16,15 @@
  *   (issued, invoice_received, pending_approval, approved) + hire equipment cost to date.
  *   Draft, submitted and voided POs are excluded.
  *
+ * Attendance: HOD attendance days that are not on a timesheet yet count as draft labour, priced like a
+ *   timesheet (attendanceCostService); once a timesheet exists for that week it replaces them.
+ *
  * Management costs: labour days and POs tagged with a universal management set code (CS-03) are
  *   reported separately and excluded from the production's Profit / Loss (client question Q6).
  *   A code that is also one of the production's own sets counts as a production set.
  */
 const { calcHireItem } = require('./costReportService');
+const { getAttendanceLabourTotals } = require('./attendanceCostService');
 
 // PurchaseOrderStatus.ISSUED / INVOICE_RECEIVED / PENDING_APPROVAL / APPROVED
 const LIVE_PO_STATUSES = ['issued', 'invoice_received', 'pending_approval', 'approved'];
@@ -206,11 +210,12 @@ const getBudgetRevenue = async (db, productionIds) => {
  */
 const buildProductionPL = async (db, productions) => {
   const ids = productions.map(p => p.id);
-  const [labour, pos, hire, budget] = await Promise.all([
+  const [labour, pos, hire, budget, attendance] = await Promise.all([
     getLiveLabour(db, ids),
     getLivePurchaseOrders(db, ids),
     getLiveHire(db, ids),
     getBudgetRevenue(db, ids),
+    getAttendanceLabourTotals(db, ids),
   ]);
   const index = rows => new Map(rows.map(r => [r.production_id, r]));
   const L = index(labour), P = index(pos), H = index(hire), B = index(budget);
@@ -220,7 +225,8 @@ const buildProductionPL = async (db, productions) => {
     const po = P.get(p.id) || {};
     const h = H.get(p.id) || {};
     const b = B.get(p.id) || {};
-    const labourCharged    = r2(num(l.labour_total) - num(l.labour_management));
+    const labourAttendance = num(attendance.get(p.id));
+    const labourCharged    = r2(num(l.labour_total) + labourAttendance - num(l.labour_management));
     const materialsPo      = r2(num(po.po_total) - num(po.po_management));
     const materialsHire    = r2(num(h.hire_total));
     const materialsCharged = r2(materialsPo + materialsHire);
@@ -236,7 +242,8 @@ const buildProductionPL = async (db, productions) => {
       invoiced_to_date:   b.invoiced_to_date ?? 0,
       labour_charged:     labourCharged,
       labour_booked:      num(l.labour_booked),
-      labour_unbooked:    num(l.labour_unbooked),
+      labour_unbooked:    r2(num(l.labour_unbooked) + labourAttendance),
+      labour_attendance:  labourAttendance,   // draft: attendance days not on a timesheet yet (incl. in labour_unbooked)
       draft_timesheets:   l.draft_count || 0,
       materials_charged:  materialsCharged,
       materials_po:       materialsPo,

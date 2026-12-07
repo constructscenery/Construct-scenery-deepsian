@@ -3,6 +3,7 @@ import { Package, Plus, Pencil, Trash2, Search, X, AlertCircle, ScanLine, MapPin
 import { assetsPlantApi, Asset, Production, type AssetMovement } from '@/lib/api';
 import AssetImage from '@/components/assets/AssetImage';
 import MoveAssetForm from '@/components/assets/MoveAssetForm';
+import LocationsManager from '@/components/assets/LocationsManager';
 import { AssetMovementList } from '@/components/assets/LadderForms';
 import AttachedDocuments from '@/components/AttachedDocuments';
 import PaginationScrollIndicator from '@/components/PaginationScrollIndicator';
@@ -71,6 +72,7 @@ export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isC
   const searchRef = useRef<HTMLInputElement>(null);
   const [scanMode, setScanMode] = useState(false);
   const [locations, setLocations] = useState<string[]>([]);
+  const [showLocations, setShowLocations] = useState(false);
   const [moveTarget, setMoveTarget] = useState<Asset | null>(null);
   const [historyTarget, setHistoryTarget] = useState<{ asset: Asset; movements: AssetMovement[] | null } | null>(null);
   const [docsTarget, setDocsTarget] = useState<Asset | null>(null);
@@ -247,6 +249,17 @@ export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isC
           <ScanLine size={15} />
           <span>Scan barcode</span>
         </button>
+        {isCoordinatorOrMD && (
+          <button
+            type="button"
+            onClick={() => setShowLocations(true)}
+            className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-all shadow-sm"
+            title="The locations assets can be moved to"
+          >
+            <MapPin size={15} />
+            <span>Locations</span>
+          </button>
+        )}
         {isCoordinatorOrMD && (
           <button
             onClick={openCreateModal}
@@ -660,6 +673,10 @@ export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isC
       )}
 
       {docsTarget && <AttachedDocuments owner="assets" ownerId={docsTarget.id} name={docsTarget.name} onClose={() => setDocsTarget(null)} />}
+      {showLocations && (
+        <LocationsManager onClose={() => setShowLocations(false)}
+          onChanged={() => { assetsPlantApi.locations().then(r => setLocations(r.locations)).catch(() => {}); loadData(); }} />
+      )}
     </div>
   );
 }

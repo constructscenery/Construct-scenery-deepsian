@@ -12,9 +12,9 @@ router.delete('/:id', laddersController.deleteLadder);
 router.patch('/:id/restore', laddersController.restoreLadder);
 
 // Inspections & clearance (barcode spec). Returning a ladder to service is a separate permission
-// (Warren, 3 Dec 2026): MD and Construction Coordinator only — also restricted in policies.json.
+// (Warren, 8 Dec 2026): MD, Accountant and Coordinator (Ben & Sian) — guests can't. Also in policies.json.
 router.get('/:id/events', laddersController.getLadderEvents);
 router.post('/:id/inspections', laddersController.recordInspection);
-router.post('/:id/clear', requireRole('managing_director', 'construction_coordinator'), laddersController.returnToService);
+router.post('/:id/clear', requireRole('managing_director', 'construction_accountant', 'construction_coordinator'), laddersController.returnToService);
 
 module.exports = router;

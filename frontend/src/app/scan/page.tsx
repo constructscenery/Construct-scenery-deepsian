@@ -25,7 +25,8 @@ type Lookup =
 export default function ScanPage() {
   const { user } = useAuth();
   const canAct = !!user && user.role !== 'guest';
-  const canClear = user?.role === 'managing_director' || user?.role === 'construction_coordinator';
+  // Return to service: MD, Accountant and Coordinator (Warren, 8 Dec 2026) — not guests.
+  const canClear = ['managing_director', 'construction_accountant', 'construction_coordinator'].includes(user?.role ?? '');
   const inputRef = useRef<HTMLInputElement>(null);
   const [code, setCode] = useState('');
   const [lookup, setLookup] = useState<Lookup>({ state: 'idle' });

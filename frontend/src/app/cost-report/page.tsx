@@ -999,6 +999,12 @@ function CostReportContent() {
                             <td className="px-4 py-2 text-slate-500 pl-8">
                               <span className="font-mono text-slate-400 mr-2">{c.crew_number}</span>
                               {c.name}
+                              {c.attendance && (
+                                <span className="ml-2 text-xs px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 whitespace-nowrap"
+                                  title={`From HOD attendance — no timesheet yet (${c.days ?? 0} day${c.days === 1 ? '' : 's'}${c.ot_hours ? `, ${c.ot_hours}h OT` : ''}). Replaced by the timesheet once it is entered.`}>
+                                  Draft · attendance
+                                </span>
+                              )}
                             </td>
                             <td className="px-4 py-2 text-slate-400 text-center">
                               {c.trade ?? '—'}{c.rank ? ` · ${c.rank}` : ''}

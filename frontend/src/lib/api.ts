@@ -1132,7 +1132,8 @@ export type CostReportLabourWeek = {
   total: number;
   total_vat?: number;
   total_inc_vat?: number;
-  crew: Array<{ crew_number: string; name: string; trade: string | null; rank: string | null; net_total?: number; vat?: number; grand_total: number }>;
+  /** attendance = draft from HOD attendance (no timesheet yet for that week) */
+  crew: Array<{ crew_number: string; name: string; trade: string | null; rank: string | null; net_total?: number; vat?: number; grand_total: number; attendance?: boolean; days?: number; ot_hours?: number }>;
 };
 
 /** FB-01 / ADR-05 — one row of "Amounts invoiced to production": an allocated Xero invoice or a manual entry. */
@@ -2138,6 +2139,8 @@ export type ProductionPLItem = {
   status: string; contract_type: ContractType;
   budget_revenue: number | null; invoiced_to_date: number;
   labour_charged: number; labour_booked: number; labour_unbooked: number; draft_timesheets: number;
+  /** draft labour from HOD attendance not yet on a timesheet (included in labour_unbooked) */
+  labour_attendance?: number;
   materials_charged: number; materials_po: number; materials_po_approved: number; materials_hire: number;
   management_costs: number;
   profit_loss: number | null; profit_pct: number | null;
@@ -2406,13 +2409,20 @@ export const buildingsApi = {
   delete: (id: string) => request<{ message: string }>(`/api/buildings/${id}`, { method: 'DELETE' }),
 };
 
+export type AssetLocationItem = { id: string | null; name: string; is_active: boolean; asset_count: number | null };
+
 export const assetsPlantApi = {
   getAll: () => request<{ assets: Asset[] }>('/api/assets-plant'),
   getById: (id: string) => request<{ asset: Asset }>(`/api/assets-plant/${id}`),
   create: (data: Partial<Asset>) => request<{ message: string; asset: Asset }>('/api/assets-plant', { method: 'POST', body: data }),
   update: (id: string, data: Partial<Asset>) => request<{ message: string; asset: Asset }>(`/api/assets-plant/${id}`, { method: 'PUT', body: data }),
   delete: (id: string) => request<{ message: string }>(`/api/assets-plant/${id}`, { method: 'DELETE' }),
-  locations: () => request<{ locations: string[] }>('/api/assets-plant/locations', { cache: 'no-store' }),
+  locations: () => request<{ locations: string[]; managed?: boolean }>('/api/assets-plant/locations', { cache: 'no-store' }),
+  /** Managed location list incl. hidden ones, with asset counts (Warren, 8 Dec: kept by Ben & Sian). */
+  locationItems: () => request<{ items: AssetLocationItem[]; managed: boolean }>('/api/assets-plant/locations?all=true', { cache: 'no-store' }),
+  createLocation: (name: string) => request<{ location: AssetLocationItem }>('/api/assets-plant/locations', { method: 'POST', body: { name } }),
+  updateLocation: (id: string, data: { name?: string; is_active?: boolean }) =>
+    request<{ location: AssetLocationItem; records_renamed: number }>(`/api/assets-plant/locations/${id}`, { method: 'PATCH', body: data }),
   movements: (id: string) => request<{ movements: AssetMovement[] }>(`/api/assets-plant/${id}/movements`, { cache: 'no-store' }),
   /** Scanner move. Throws ApiRequestError (409 code MOVED with current_location) when someone moved it first. */
   move: (id: string, data: { to_location: string; expected_location: string | null; request_id: string }) =>

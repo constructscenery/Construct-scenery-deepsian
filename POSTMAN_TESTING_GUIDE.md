@@ -2274,6 +2274,28 @@ Run `npm run migration:run` first (`1796639719113-AssetBarcodeTrackingAndLadderI
 
 ---
 
+## DECISIONS 8 DEC 2026 — attendance cost, scanner permissions, location list, timesheet invoices
+
+Run `npm run migration:run` (`1796639719115-AssetLocationList`). Until it runs, locations behave as before (any location accepted).
+
+**Attendance → draft labour (Ben: no automatic timesheets, but costs show daily)**
+- No new endpoint. Attendance IN days / OT for a crew member, production and week **with no timesheet yet** are priced like a timesheet (rate-card version for that week, commercial card, Sunday double time, OT rate; ex VAT, no meals/travel).
+- **GET** `/api/cost-reports/<id>` (On a Price): `metrics.total_labour_costs` includes them; `labour_weekly[].crew[]` rows carry `attendance: true, days, ot_hours`. Labour CSV export includes them. As-at dates count only days up to that date. Cost Plus reports unchanged (same rule as draft timesheets).
+- **GET** `/api/dashboard/production-pl`: `labour_attendance` per production (also inside `labour_unbooked` and `labour_charged`).
+- As soon as any timesheet exists for that crew / production / week, its own total replaces the attendance figure (never both).
+
+**Scanner permissions (Warren: Ben & Sian)**
+- **POST** `/api/ladders/<id>/clear` — now MD, **Accountant** and Coordinator (guest / HOD → 403).
+- **GET** `/api/assets-plant/locations[?all=true]` → `{ locations: [active names], items: [{ id, name, is_active, asset_count }], managed }`.
+- **POST** `/api/assets-plant/locations` `{ "name": "Bay 3" }` (MD, Accountant, Coordinator) → **201** · **409** already on the list (any case) · **400** blank.
+- **PATCH** `/api/assets-plant/locations/<locationId>` `{ "name": "Bay 3 (rear)" }` and/or `{ "is_active": false }` → **200** `{ location, records_renamed }`. Renaming also renames it on assets and ladders at that location; movement history keeps the old name. Hidden locations stay on the assets already there but can't be chosen.
+- Moves, new assets and edits must use a listed location: **400** `{ code: "UNKNOWN_LOCATION" }` otherwise (case-insensitive; the listed spelling is stored). An asset already at a hidden/legacy location can still be edited without changing it.
+
+**Timesheet invoices**
+- **POST** `/api/timesheets/<id>/attach-invoice` (form-data `invoice`) accepts PDF, JPEG, PNG and Word (`.doc`, `.docx`). Verification packs embed PDF / JPEG / PNG (type detected from the file content, so a PNG named `.jpg` still works) and show a page naming the Word file for Word invoices.
+
+---
+
 ## COMMON ERRORS REFERENCE
 
 | Error | Status | Cause |

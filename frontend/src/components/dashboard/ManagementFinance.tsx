@@ -70,6 +70,7 @@ export default function ManagementFinance() {
                       <dt className="text-slate-600">Live P&amp;L</dt><dd className={`text-right font-semibold ${r.profit_loss === null ? 'text-slate-400' : r.profit_loss < 0 ? 'text-red-600' : 'text-green-700'}`}>{money(r.profit_loss)}</dd>
                       <dt className="text-slate-600">Management costs (excluded)</dt><dd className="text-right text-slate-900">{money(r.management_costs)}</dd>
                       <dt className="text-slate-600">Draft timesheets</dt><dd className="text-right text-slate-900">{r.draft_timesheets}</dd>
+                      {!!r.labour_attendance && <><dt className="text-slate-600">Draft from attendance</dt><dd className="text-right text-slate-900">{money(r.labour_attendance)}</dd></>}
                       <dt className="text-slate-600">Final forecast</dt><dd className="text-right text-slate-500">Not reconciled</dd>
                     </dl>
                     <div className="flex gap-5 px-5 pb-4 text-sm">
@@ -111,7 +112,7 @@ export default function ManagementFinance() {
               <h3 className="font-semibold text-slate-900">{detail.production_name}</h3>
               <p>Charged labour: {money(detail.labour_charged)} · Charged materials and hire: {money(detail.materials_charged)}</p>
               <p>Management costs (excluded from live P&amp;L): {money(detail.management_costs)}</p>
-              <p>Hire: {money(detail.materials_hire)} · Draft timesheets: {detail.draft_timesheets}</p>
+              <p>Hire: {money(detail.materials_hire)} · Draft timesheets: {detail.draft_timesheets}{detail.labour_attendance ? ` · Draft from attendance (no timesheet yet): ${money(detail.labour_attendance)}` : ''}</p>
               <p className="text-xs text-slate-500">Outstanding commitments are already included in live charged costs. A separate commitment split and final forecast need reconciling first, so no projected profit is shown.</p>
               <Link href="/forecasting" className="text-blue-600 text-sm hover:underline">Open Forecasting</Link>
             </div>
