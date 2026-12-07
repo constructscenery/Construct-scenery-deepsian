@@ -354,7 +354,7 @@ async function recordLadderEvent(req, res, kind) {
     );
     const { rows: [updated] } = kind === 'inspection'
       ? await client.query(
-          `UPDATE ladders SET inspection_date = CURRENT_DATE,
+          `UPDATE ladders SET inspection_date = (NOW() AT TIME ZONE 'Europe/London')::date,  -- UK date, not the server's UTC date
                   inspector_name = COALESCE($2, inspector_name),
                   next_inspection_due = COALESCE($3::date, next_inspection_due),
                   status = CASE WHEN $4 = 'fail' THEN 'out_of_service' ELSE status END,

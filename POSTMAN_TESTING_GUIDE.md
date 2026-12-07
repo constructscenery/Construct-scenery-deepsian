@@ -2276,7 +2276,7 @@ Run `npm run migration:run` first (`1796639719113-AssetBarcodeTrackingAndLadderI
 
 ## DECISIONS 8 DEC 2026 — attendance cost, scanner permissions, location list, timesheet invoices
 
-Run `npm run migration:run` (`1796639719115-AssetLocationList`). Until it runs, locations behave as before (any location accepted).
+Run `npm run migration:run` (`1796639719115-AssetLocationList`, then `1796639719116-BackfillAssetLocationsFromAssignedTo`). Until it runs, locations behave as before (any location accepted).
 
 **Attendance → draft labour (Ben: no automatic timesheets, but costs show daily)**
 - No new endpoint. Attendance IN days / OT for a crew member, production and week **with no timesheet yet** are priced like a timesheet (rate-card version for that week, commercial card, Sunday double time, OT rate; ex VAT, no meals/travel).
@@ -2290,6 +2290,12 @@ Run `npm run migration:run` (`1796639719115-AssetLocationList`). Until it runs, 
 - **POST** `/api/assets-plant/locations` `{ "name": "Bay 3" }` (MD, Accountant, Coordinator) → **201** · **409** already on the list (any case) · **400** blank.
 - **PATCH** `/api/assets-plant/locations/<locationId>` `{ "name": "Bay 3 (rear)" }` and/or `{ "is_active": false }` → **200** `{ location, records_renamed }`. Renaming also renames it on assets and ladders at that location; movement history keeps the old name. Hidden locations stay on the assets already there but can't be chosen.
 - Moves, new assets and edits must use a listed location: **400** `{ code: "UNKNOWN_LOCATION" }` otherwise (case-insensitive; the listed spelling is stored). An asset already at a hidden/legacy location can still be edited without changing it.
+
+**Review fixes (8 Dec 2026, migration `1796639719116-BackfillAssetLocationsFromAssignedTo`)**
+- Older assets kept their location in "Assigned To" (`assignment_type: "location"`). The migration copies that text into `location` (only where `location` is empty) and adds those names to the location list. `assigned_to` and production assignments are untouched by the migration.
+- Asset form: "Assigned To" is now **Assigned To Production** only. **PUT** `/api/assets-plant/<id>` from the form sends `assigned_to: <production id>, assignment_type: "production"` or `assigned_to: null, assignment_type: "location"`; where the asset is goes in `location`.
+- **DELETE** `/api/assets-plant/<id>` → **200**, and also deletes the asset's photo and document files from S3 (rows cascade). A storage error is logged and doesn't block the delete.
+- **POST** `/api/ladders/<id>/inspections` → `inspection_date` is today's **UK** date (was the server's UTC date, off by one between 00:00 and 01:00 in summer).
 
 **Timesheet invoices**
 - **POST** `/api/timesheets/<id>/attach-invoice` (form-data `invoice`) accepts PDF, JPEG, PNG and Word (`.doc`, `.docx`). Verification packs embed PDF / JPEG / PNG (type detected from the file content, so a PNG named `.jpg` still works) and show a page naming the Word file for Word invoices.

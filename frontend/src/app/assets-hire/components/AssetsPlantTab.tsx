@@ -138,13 +138,14 @@ export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isC
     setPurchaseDate(a.purchase_date ? a.purchase_date.split('T')[0] : '');
     setCost(a.cost ? String(a.cost) : '');
     setCondition(a.condition || 'Good');
-    setAssignedTo(a.assigned_to || '');
+    // "Assigned To" is now only a production; the old typed location lives in Location (migration 1796639719116).
+    setAssignedTo(a.assignment_type === 'production' ? (a.assigned_to || '') : '');
     setNextMaintenanceDate(a.maintenance_schedule?.nextDueDate ? a.maintenance_schedule.nextDueDate.split('T')[0] : '');
     setNotes(a.notes || '');
     setMake(a.make || ''); setModel(a.model || ''); setSerialNumber(a.serial_number || '');
     setAssignmentType(a.assignment_type || 'location');
     setDepreciationYears(a.depreciation?.usefulLifeYears ? String(a.depreciation.usefulLifeYears) : '');
-    setBarcode(a.barcode || ''); setLocation(a.location || ''); setLastServiceDate(a.last_service_date ? String(a.last_service_date).slice(0, 10) : '');
+    setBarcode(a.barcode || ''); setLocation(a.location || (a.assignment_type !== 'production' ? a.assigned_to || '' : '')); setLastServiceDate(a.last_service_date ? String(a.last_service_date).slice(0, 10) : '');
     setImageFile(null); setFormError('');
     setShowModal(true);
   };
@@ -165,7 +166,7 @@ export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isC
         purchase_date: purchaseDate || null,
         cost: cost ? parseFloat(cost) : null,
         condition: condition || null,
-        assigned_to: assignedTo.trim() || null,
+        assigned_to: assignmentType === 'production' ? (assignedTo.trim() || null) : null,
         assignment_type: assignmentType,
         depreciation: depreciationYears && purchaseDate && cost ? { usefulLifeYears: parseInt(depreciationYears, 10), annualAmount: parseFloat(cost) / parseInt(depreciationYears, 10) } : null,
         maintenance_schedule: nextMaintenanceDate ? { nextDueDate: nextMaintenanceDate } : null,
@@ -520,25 +521,15 @@ export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isC
                 </div>
 
                 <div>
-                  <label className="block text-slate-700 font-semibold mb-1">Assigned To</label>
-                  <select value={assignmentType} onChange={e => setAssignmentType(e.target.value as 'production' | 'location')} className="w-full mb-2 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg">
-                    <option value="production">Production</option>
-                    <option value="location">Location</option>
+                  {/* Where it is goes in Location; this only says if it's out on a production. */}
+                  <label className="block text-slate-700 font-semibold mb-1">Assigned To Production</label>
+                  <select value={assignmentType === 'production' ? assignedTo : ''}
+                    onChange={e => { setAssignedTo(e.target.value); setAssignmentType(e.target.value ? 'production' : 'location'); }}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg">
+                    <option value="">Not on a production</option>
+                    {assignmentType === 'production' && assignedTo && !productions.some(p => p.id === assignedTo) && <option value={assignedTo}>Current production</option>}
+                    {productions.map(production => <option key={production.id} value={production.id}>{production.name}</option>)}
                   </select>
-                  {assignmentType === 'production' ? (
-                    <select value={assignedTo} onChange={e => setAssignedTo(e.target.value)} className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg">
-                      <option value="">Select production</option>
-                      {productions.map(production => <option key={production.id} value={production.id}>{production.name}</option>)}
-                    </select>
-                  ) : (
-                  <input
-                    type="text"
-                    placeholder="Type a location, e.g. Workshop A"
-                    value={assignedTo}
-                    onChange={e => setAssignedTo(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                  )}
                 </div>
 
                 <div>

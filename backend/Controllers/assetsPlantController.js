@@ -270,8 +270,17 @@ const updateAsset = async (req, res) => {
 const deleteAsset = async (req, res) => {
   const { id } = req.params;
   try {
+    // Photo and documents live in S3: collect their keys, delete the rows (movements/documents cascade),
+    // then remove the files so nothing is left orphaned.
+    const { rows: files } = await db.query(
+      `SELECT image_key AS key FROM assets WHERE id = $1 AND image_key IS NOT NULL
+       UNION ALL
+       SELECT file_key FROM asset_documents WHERE asset_id = $1`,
+      [id]
+    ).catch(() => ({ rows: [] }));
     const { rowCount } = await db.query('DELETE FROM assets WHERE id = $1', [id]);
     if (!rowCount) return res.status(404).json({ error: 'Asset not found' });
+    for (const f of files) if (f.key) await fileStorage.deleteFile(f.key).catch(() => {});
     res.json({ message: 'Asset deleted successfully' });
   } catch (err) {
     console.error('deleteAsset error:', err);
