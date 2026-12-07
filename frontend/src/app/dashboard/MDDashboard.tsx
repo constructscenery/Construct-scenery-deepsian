@@ -5,6 +5,10 @@ import Link from 'next/link';
 import TopBar from '@/components/TopBar';
 import ProductionPLCard from '@/components/dashboard/ProductionPLCard';
 import ContactCardShare from '@/components/dashboard/ContactCardShare';
+import WorkforceComparison from '@/components/dashboard/WorkforceComparison';
+import ManagementFinance from '@/components/dashboard/ManagementFinance';
+import ManagementActions from '@/components/dashboard/ManagementActions';
+import { useAuth } from '@/contexts/AuthContext';
 import {
   dashboardApi, dashboardNewApi,
   type DashboardData, type CostSummaryItem, type ForecastVarianceItem, type WeeklyPLProduction,
@@ -62,6 +66,9 @@ function CardSkeleton() {
 
 
 export default function MDDashboard() {
+  const { user } = useAuth();
+  // Warren's V2 widgets are for the Managing Director only (his request); other roles see the dashboard as before.
+  const isMD = user?.role === 'managing_director'; // UserRole.MANAGING_DIRECTOR
   const [data, setData]         = useState<DashboardData | null>(null);
   const [costSummary, setCost]  = useState<CostSummaryItem[] | null>(null);
   const [variance, setVariance] = useState<ForecastVarianceItem[] | null>(null);
@@ -111,6 +118,8 @@ export default function MDDashboard() {
   const changeWeek = (value: string) => {
     if (value === weekEnding) return;
     setWeekLoading(true);
+    // Drop the previous week's figures so a failed request can't leave them on screen under the new week.
+    setData(null); setLabour(null); setCrew(null); setPoSpend(null);
     setWeekEnding(value);
   };
 
@@ -167,6 +176,17 @@ export default function MDDashboard() {
               </Link>
             ))}
         </div>
+
+        {/* Warren's V2: workforce comparison, management finance and action centre (MD only) */}
+        {isMD && (
+          <>
+            <WorkforceComparison week={shownWeek || ''} productions={crew?.breakdown ?? []} />
+            <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 md:gap-6">
+              <div className="xl:col-span-2"><ManagementFinance /></div>
+              <ManagementActions data={data} variance={variance} />
+            </div>
+          </>
+        )}
 
         {/* Public contact-card link to share (same card as the email signature) */}
         <ContactCardShare />

@@ -2264,6 +2264,16 @@ Run `npm run migration:run` first (`1796639719113-AssetBarcodeTrackingAndLadderI
 
 ---
 
+## MD DASHBOARD V2 — Weekly Workforce Comparison (Dec 2026, Warren's add-on)
+
+- **GET** `{{baseUrl}}/api/dashboard/workforce-comparison?week_ending=YYYY-MM-DD[&production_id=<uuid>]` (**Managing Director only**; accountant / coordinator / guest / HOD → **403**)
+  → **200** `{ weeks: [{ week_ending, total, departments: [{ department, count }] }] }` — 12 weeks, newest first, each week zero-filled. Counts distinct crew on sent-out timesheets (distributed, amendment requested, verified), so someone on two productions counts once; `total` equals `/api/dashboard/crew-headcount` for that week. Grouped by the crew member's **current** trade (blank → `Unclassified`). `Cache-Control: no-store`.
+  → **400** `week_ending` not a Sunday / bad `production_id`.
+- The dashboard's Management Financial Overview and Action Centre use the existing `/api/dashboard/production-pl`, `/api/dashboard` and `/api/dashboard/forecast-variance` (no new endpoints, read-only).
+- HOD attendance: **PUT** `/api/attendance/<crewMemberId>/<date>` by a HOD → **403** `This person is not on your crew list for that week` for anyone not on their roster (not on the production that week, or archived).
+
+---
+
 ## COMMON ERRORS REFERENCE
 
 | Error | Status | Cause |

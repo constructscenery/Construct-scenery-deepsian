@@ -396,6 +396,7 @@
       "GET /api/sales/invoices/:id/notes",
       "POST /api/sales/auto-allocate",
       "GET /api/dashboard/production-pl",
+      "GET /api/dashboard/workforce-comparison",
       "GET /api/set-codes",
       "GET /api/universal-set-codes",
       "POST /api/universal-set-codes",

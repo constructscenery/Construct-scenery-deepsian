@@ -2123,6 +2123,15 @@ export const dashboardNewApi = {
   productionPL: () => request<ProductionPLResponse>('/api/dashboard/production-pl', { cache: 'no-store' }),
 };
 
+// Warren's V2 dashboard — Weekly Workforce Comparison (MD only). Distinct crew on sent-out timesheets, by current trade.
+export type WorkforceWeek = { week_ending: string; total: number; departments: Array<{ department: string; count: number }> };
+export const workforceComparisonApi = {
+  get: (weekEnding: string, productionId?: string) =>
+    request<{ weeks: WorkforceWeek[] }>(
+      `/api/dashboard/workforce-comparison?week_ending=${encodeURIComponent(weekEnding)}${productionId ? `&production_id=${encodeURIComponent(productionId)}` : ''}`,
+      { cache: 'no-store' }),
+};
+
 // CS-01 — live production P&L (ex VAT; draft timesheets included). See services/liveCostService.js.
 export type ProductionPLItem = {
   production_id: string; production_name: string; production_code: string | null;
