@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import { AuthProvider } from "@/contexts/AuthContext";
@@ -13,10 +13,18 @@ const inter = Inter({
 export const metadata: Metadata = {
   title: "Construct Scenery Database",
   description: "Construct Scenery Database management platform",
+  applicationName: "TheOffice",
   icons: {
     icon: "/theoffice_logo_square.png",
     apple: "/theoffice_apple_icon.png",
   },
+  // Installed as an app (see manifest.ts): name under the icon on iOS too.
+  appleWebApp: { capable: true, title: "TheOffice", statusBarStyle: "default" },
+};
+
+// Status bar / title bar colour of the installed app (espresso navigation colour).
+export const viewport: Viewport = {
+  themeColor: "#302824",
 };
 
 export default function RootLayout({
