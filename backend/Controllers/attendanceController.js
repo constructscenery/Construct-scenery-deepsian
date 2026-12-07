@@ -195,6 +195,12 @@ const upsertDay = async (req, res) => {
       return res.status(403).json({ error: 'You can only record attendance for your own department' });
 
     const weekEnding = weekEndingOf(date);
+    // A HOD can only mark the people on their crew list for that week — the same list the tablet shows.
+    if (scope.hod) {
+      const roster = await loadRoster(scope.productionId, weekEnding, scope.department);
+      if (!roster.some(c => String(c.id).toLowerCase() === String(crewMemberId).toLowerCase()))
+        return res.status(403).json({ error: 'This person is not on your crew list for that week' });
+    }
     const { rows: [lock] } = await db.query(
       `SELECT 1 FROM timesheets WHERE production_id = $1 AND crew_member_id = $2 AND week_ending_date = $3::date AND status = 'finalised'`, // TimesheetStatus.FINALISED
       [scope.productionId, crewMemberId, weekEnding]

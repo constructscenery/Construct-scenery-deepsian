@@ -115,6 +115,13 @@ describe('HOD attendance access', () => {
     const res = await request(app).put(`/api/attendance/${ID}/2026-12-02`).set(authHeader('hod')).send({ is_in: true, ot_hours: 0 });
     expect(res.status).toBe(403);
   });
+  test('hod cannot record someone who is not on their crew list that week', async () => {
+    dbMock.respond(hodScope, { id: ID, crew_trade: 'Carpenters' }, []); // scope, crew, empty roster
+    const res = await request(app).put(`/api/attendance/${ID}/2026-12-02`).set(authHeader('hod')).send({ is_in: true, ot_hours: 0 });
+    expect(res.status).toBe(403);
+    expect(res.body.error).toMatch(/not on your crew list/);
+    expect(dbMock.queries.some(q => /INSERT INTO attendance_records/.test(q.sql))).toBe(false);
+  });
   test('whole hours only, OT needs IN', async () => {
     expect((await request(app).put(`/api/attendance/${ID}/2026-12-02`).set(authHeader('hod')).send({ is_in: true, ot_hours: 1.5 })).status).toBe(400);
     expect((await request(app).put(`/api/attendance/${ID}/2026-12-02`).set(authHeader('hod')).send({ is_in: false, ot_hours: 2 })).status).toBe(400);
