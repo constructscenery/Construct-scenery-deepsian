@@ -7,7 +7,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { usersApi, crewApi, productionsApi, type ManagedUser, type CrewMember, type Production } from '@/lib/api';
 import {
   Plus, X, Loader2, Shield, UserX, UserCheck, Eye, EyeOff,
-  KeyRound, Trash2, Copy, Check, AlertTriangle, CheckCircle2,
+  KeyRound, Trash2, Copy, Check, AlertTriangle, CheckCircle2, Pencil,
 } from 'lucide-react';
 
 const ROLES = [
@@ -63,16 +63,24 @@ function HodLinkFields({ value, onChange }: { value: HodLink; onChange: (v: HodL
   );
 }
 
+/** Edit an HOD login (name, email, crew record, production) — also used to set one up when the role is switched to HOD. */
 function HodLinkModal({ user, onClose, onSaved }: { user: ManagedUser; onClose: () => void; onSaved: () => void }) {
+  const isEdit = user.role === 'hod';
   const [link, setLink] = useState<HodLink>({ crew_member_id: user.crew_member_id || '', hod_production_id: user.hod_production_id || '' });
+  const [fullName, setFullName] = useState(user.full_name || '');
+  const [email, setEmail] = useState(user.email || '');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!fullName.trim() || !email.trim()) { setError('Name and email are required.'); return; }
     if (!link.crew_member_id || !link.hod_production_id) { setError('Choose the crew record and the production.'); return; }
     setSaving(true); setError('');
     try {
-      await usersApi.update(user.id, { role: 'hod', ...link });
+      const changes: Parameters<typeof usersApi.update>[1] = { role: 'hod', ...link };
+      if (fullName.trim() !== user.full_name) changes.full_name = fullName.trim();
+      if (email.trim().toLowerCase() !== (user.email || '').toLowerCase()) changes.email = email.trim();
+      await usersApi.update(user.id, changes);
       onSaved();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to save');
@@ -85,13 +93,22 @@ function HodLinkModal({ user, onClose, onSaved }: { user: ManagedUser; onClose: 
       <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50">
           <div>
-            <h2 className="text-slate-900 font-semibold text-lg">HOD setup — {user.full_name}</h2>
-            <p className="text-slate-500 text-xs mt-0.5">Link the login to their crew record and production</p>
+            <h2 className="text-slate-900 font-semibold text-lg">{isEdit ? 'Edit HOD' : 'HOD setup'} — {user.full_name}</h2>
+            <p className="text-slate-500 text-xs mt-0.5">{isEdit ? 'Login details, crew record and production' : 'Link the login to their crew record and production'}</p>
           </div>
           <button onClick={onClose} className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-200 transition-colors"><X size={18} /></button>
         </div>
         <form onSubmit={submit} className="px-6 py-5 space-y-4">
           {error && <p className="text-red-600 text-sm bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
+          <div>
+            <label htmlFor="hod-name" className="block text-xs font-medium text-slate-600 mb-1">Full name</label>
+            <input id="hod-name" className={inputCls} required value={fullName} onChange={e => setFullName(e.target.value)} />
+          </div>
+          <div>
+            <label htmlFor="hod-email" className="block text-xs font-medium text-slate-600 mb-1">Email (their login)</label>
+            <input id="hod-email" type="email" className={inputCls} required value={email} onChange={e => setEmail(e.target.value)} />
+            {isEdit && <p className="text-xs text-slate-400 mt-1">Their password stays the same. A new production applies from their next screen refresh.</p>}
+          </div>
           <HodLinkFields value={link} onChange={setLink} />
           <div className="flex justify-end gap-3 pt-2">
             <button type="button" onClick={onClose} className="px-4 py-2 text-sm text-slate-600 hover:text-slate-800 font-medium">Cancel</button>
@@ -636,6 +653,20 @@ export default function UsersAdminPage() {
                         {/* Action Buttons */}
                         <td className="px-6 py-4 text-right">
                           <div className="flex items-center justify-end gap-1.5">
+                            {/* Edit HOD login: name, email, crew record, production */}
+                            {u.role === 'hod' && (
+                              <button
+                                onClick={() => setHodSetup(u)}
+                                disabled={busy}
+                                className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 border border-slate-200 hover:border-blue-300 hover:bg-blue-50 text-slate-700 hover:text-blue-700 font-medium rounded-lg transition-colors disabled:opacity-50"
+                                title="Edit email, name, crew record or production"
+                                aria-label={`Edit ${u.full_name}`}
+                              >
+                                <Pencil size={13} className="text-blue-600" />
+                                <span className="hidden sm:inline">Edit</span>
+                              </button>
+                            )}
+
                             {/* Change Password */}
                             <button
                               onClick={() => setPasswordModalUser(u)}

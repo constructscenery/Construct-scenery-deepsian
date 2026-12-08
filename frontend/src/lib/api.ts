@@ -204,7 +204,7 @@ export const usersApi = {
       body: data,
     }),
 
-  update: (id: string, data: Partial<{ full_name: string; role: string; is_active: boolean; crew_member_id: string; hod_production_id: string }>) =>
+  update: (id: string, data: Partial<{ full_name: string; email: string; role: string; is_active: boolean; crew_member_id: string; hod_production_id: string }>) =>
     request<{ message: string; user: ManagedUser }>(`/api/users/${id}`, {
       method: 'PATCH',
       body: data,

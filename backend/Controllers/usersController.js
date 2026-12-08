@@ -112,13 +112,20 @@ const createUser = async (req, res) => {
 
 // ─── PATCH /api/users/:id — update role / name / active status (MD only) ──────
 const updateUser = async (req, res) => {
-  const { full_name, role, is_active, crew_member_id, hod_production_id } = req.body;
+  const { role, is_active, crew_member_id, hod_production_id } = req.body;
   const hodLinkGiven = crew_member_id !== undefined || hod_production_id !== undefined;
+  // Same normalisation as createUser / login: trimmed, lower-case email.
+  const email     = req.body.email     !== undefined ? String(req.body.email ?? '').toLowerCase().trim() : undefined;
+  const full_name = req.body.full_name !== undefined ? String(req.body.full_name ?? '').trim()          : undefined;
 
   if (role !== undefined && !VALID_ROLES.includes(role))
     return res.status(400).json({ error: `role must be one of: ${VALID_ROLES.join(', ')}` });
+  if (email !== undefined && !/^[^\s@]+@[^\s@]+$/.test(email))
+    return res.status(400).json({ error: 'Enter a valid email address' });
+  if (full_name !== undefined && !full_name)
+    return res.status(400).json({ error: 'Name is required' });
 
-  if (full_name === undefined && role === undefined && is_active === undefined && !hodLinkGiven)
+  if (full_name === undefined && email === undefined && role === undefined && is_active === undefined && !hodLinkGiven)
     return res.status(400).json({ error: 'No updatable fields provided' });
 
   // Prevent Warren from locking himself out by deactivating/demoting his own only-MD account
@@ -130,6 +137,10 @@ const updateUser = async (req, res) => {
   try {
     const { rows: [existing] } = await db.query('SELECT id, email, full_name, role, is_active, crew_member_id, hod_production_id FROM users WHERE id = $1', [req.params.id]);
     if (!existing) return res.status(404).json({ error: 'User not found' });
+    if (email !== undefined && email !== existing.email) {
+      const { rows: taken } = await db.query('SELECT 1 FROM users WHERE email = $1 AND id <> $2', [email, existing.id]);
+      if (taken.length) return res.status(409).json({ error: 'Email already registered' });
+    }
 
     // HOD link: required while the role is hod, cleared when the role changes away from hod.
     const finalRole = role !== undefined ? role : existing.role;
@@ -150,6 +161,7 @@ const updateUser = async (req, res) => {
     const params = [];
     let i = 1;
     if (full_name !== undefined) { fields.push(`full_name = $${i++}`); params.push(full_name); }
+    if (email     !== undefined) { fields.push(`email = $${i++}`);     params.push(email); }
     if (role      !== undefined) { fields.push(`role = $${i++}`);      params.push(role); }
     if (is_active !== undefined) { fields.push(`is_active = $${i++}`); params.push(is_active); }
     if (link) {
@@ -178,6 +190,9 @@ const updateUser = async (req, res) => {
     if (isRoleChanged) detailParts.push(`Role changed from "${existing.role}" to "${role}"`);
     if (isStatusChanged) detailParts.push(`Status changed from ${existing.is_active ? 'Active' : 'Inactive'} to ${is_active ? 'Active' : 'Inactive'}`);
     if (full_name && full_name !== existing.full_name) detailParts.push(`Name changed to "${full_name}"`);
+    if (email && email !== existing.email) detailParts.push(`Email changed from ${existing.email} to ${email}`);
+    if (link && existing.role === 'hod' && finalRole === 'hod' && (link[0] !== existing.crew_member_id || link[1] !== existing.hod_production_id))
+      detailParts.push('HOD crew record / production changed');
 
     await logAudit({
       userId: req.user?.id,
@@ -189,8 +204,8 @@ const updateUser = async (req, res) => {
       entityId: existing.id,
       details: `Updated user ${existing.full_name}: ${detailParts.join('; ') || 'Details modified'}`,
       metadata: {
-        previous: { role: existing.role, is_active: existing.is_active, full_name: existing.full_name },
-        updated: { role: updated.role, is_active: updated.is_active, full_name: updated.full_name },
+        previous: { role: existing.role, is_active: existing.is_active, full_name: existing.full_name, email: existing.email, crew_member_id: existing.crew_member_id, hod_production_id: existing.hod_production_id },
+        updated: { role: updated.role, is_active: updated.is_active, full_name: updated.full_name, email: updated.email, crew_member_id: updated.crew_member_id, hod_production_id: updated.hod_production_id },
       },
     });
   } catch (err) {
