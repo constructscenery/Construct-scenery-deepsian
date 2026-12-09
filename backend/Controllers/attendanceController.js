@@ -105,8 +105,8 @@ async function loadRoster(productionId, weekEnding, department) {
 
 async function loadWeek(productionId, weekEnding, crewIds) {
   const days = weekDates(weekEnding);
-  if (!crewIds.length) return { records: [], locked: new Set() };
-  const [{ rows: records }, { rows: lockedRows }] = await Promise.all([
+  if (!crewIds.length) return { records: [], locked: new Set(), verifiedDays: new Map() };
+  const [{ rows: records }, { rows: lockedRows }, { rows: verified }] = await Promise.all([
     db.query(
       `SELECT crew_member_id, work_date::text AS work_date, is_in, ot_hours, updated_at
          FROM attendance_records
@@ -119,11 +119,24 @@ async function loadWeek(productionId, weekEnding, crewIds) {
         WHERE production_id = $1 AND week_ending_date = $2::date AND status = 'finalised' AND crew_member_id = ANY($3::uuid[])`,
       [productionId, weekEnding, crewIds]
     ),
+    // Days / OT on those verified timesheets (no money) — what was actually paid, shown on the locked rows.
+    db.query(
+      `SELECT t.crew_member_id, te.date::text AS date, te.full_day_worked, te.overtime_hours
+         FROM timesheets t JOIN timesheet_entries te ON te.timesheet_id = t.id
+        WHERE t.production_id = $1 AND t.week_ending_date = $2::date AND t.status = 'finalised' AND t.crew_member_id = ANY($3::uuid[])`, // TimesheetStatus.FINALISED
+      [productionId, weekEnding, crewIds]
+    ),
   ]);
-  return { records, locked: new Set(lockedRows.map(r => r.crew_member_id)) };
+  const verifiedDays = new Map(); // crew id → Map(date → { is_in, ot })
+  for (const e of verified) {
+    if (!verifiedDays.has(e.crew_member_id)) verifiedDays.set(e.crew_member_id, new Map());
+    verifiedDays.get(e.crew_member_id).set(e.date, { is_in: !!e.full_day_worked, ot: Number(e.overtime_hours) || 0 });
+  }
+  return { records, locked: new Set(lockedRows.map(r => r.crew_member_id)), verifiedDays };
 }
 
-function shapeWeek(scope, weekEnding, roster, records, locked) {
+/** verifiedDays (tablet view only): locked people show the days/OT from their verified timesheet, not attendance. */
+function shapeWeek(scope, weekEnding, roster, records, locked, verifiedDays = null) {
   const days = weekDates(weekEnding);
   const byKey = new Map(records.map(r => [`${r.crew_member_id}|${r.work_date}`, r]));
   let lastUpdated = null;
@@ -147,7 +160,12 @@ function shapeWeek(scope, weekEnding, roster, records, locked) {
       rank: c.crew_rank,
       badge: roleBadge(c.crew_rank),
       locked: locked.has(c.id),
+      days_from: locked.has(c.id) && verifiedDays?.has(c.id) ? 'timesheet' : 'attendance',
       days: days.map(date => {
+        if (locked.has(c.id) && verifiedDays?.has(c.id)) {
+          const v = verifiedDays.get(c.id).get(date);
+          return { date, is_in: !!v?.is_in, ot_hours: v ? v.ot : 0 };
+        }
         const r = byKey.get(`${c.id}|${date}`);
         return { date, is_in: !!r?.is_in, ot_hours: r ? Number(r.ot_hours) : 0 };
       }),
@@ -164,9 +182,9 @@ const getWeek = async (req, res) => {
     const scope = await resolveScope(req, { productionId: req.query.production_id, department: req.query.department });
     if (scope.error) return res.status(scope.error.status).json(scope.error.body);
     const roster = await loadRoster(scope.productionId, weekEnding, scope.department);
-    const { records, locked } = await loadWeek(scope.productionId, weekEnding, roster.map(c => c.id));
+    const { records, locked, verifiedDays } = await loadWeek(scope.productionId, weekEnding, roster.map(c => c.id));
     res.set('Cache-Control', 'no-store');
-    res.json(shapeWeek(scope, weekEnding, roster, records, locked));
+    res.json(shapeWeek(scope, weekEnding, roster, records, locked, verifiedDays));
   } catch (err) {
     console.error('attendance getWeek:', err);
     res.status(500).json({ error: 'Unable to load attendance' });

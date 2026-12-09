@@ -2327,6 +2327,7 @@ Run `npm run migration:run` (`1796639719117-TimesheetAttendanceFill`). Until it 
 - After unlinking, the person drops off that production's HOD tablet from the next week; a week where they already have attendance or a timesheet still shows them, so nothing recorded disappears.
 - **POST** `/api/crew/<id>/productions` for a production they're already linked to → **409** `Already linked to this production` (was a 500).
 - HOD department = the **Trade** on the HOD's own crew record; the tablet lists linked crew whose Trade matches (case-insensitive).
+- **GET** `/api/attendance` (tablet): crew rows carry `days_from: "attendance" | "timesheet"`. For a person whose timesheet that week is **finalised** (locked), `days` are the verified timesheet's days and OT (no money), so paid weeks show what was paid. Exports and the summary still use attendance as recorded.
 ---
 
 ## COMMON ERRORS REFERENCE

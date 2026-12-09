@@ -2543,6 +2543,8 @@ export type AttendanceDay = { date: string; is_in: boolean; ot_hours: number };
 export type AttendanceCrew = {
   id: string; crew_number: string; first_name: string; last_name: string;
   department: string | null; rank: string | null; badge: string | null; locked: boolean;
+  /** 'timesheet' when the week is verified for payroll: days/OT come from the verified timesheet (read-only). */
+  days_from?: 'attendance' | 'timesheet';
   days: AttendanceDay[];
 };
 export type AttendanceWeek = {

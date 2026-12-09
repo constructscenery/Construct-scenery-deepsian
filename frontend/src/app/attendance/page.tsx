@@ -123,7 +123,7 @@ function HodAttendance() {
                     <li key={c.id} className={`rounded-2xl border px-3 py-3 flex items-center justify-between gap-3 ${cell.is_in ? 'bg-green-50 border-green-200' : 'bg-white border-slate-200'}`}>
                       <div className="min-w-0">
                         <p className="text-lg font-bold text-slate-900 truncate flex items-center gap-2">{fullName(c)} <Badge badge={c.badge} /></p>
-                        <p className="text-sm text-slate-500">{c.crew_number}{c.locked ? ' · verified for payroll — ask the office to change' : ''}</p>
+                        <p className="text-sm text-slate-500">{c.crew_number}{c.locked ? ` · verified for payroll${c.days_from === 'timesheet' ? ' (days from the timesheet)' : ''} — ask the office to change` : ''}</p>
                       </div>
                       <div className="flex items-center gap-3 shrink-0">
                         <InToggle on={cell.is_in} disabled={disabled} label={fullName(c)}

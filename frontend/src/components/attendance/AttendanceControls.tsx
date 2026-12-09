@@ -36,7 +36,8 @@ export function Badge({ badge }: { badge: string | null }) {
 }
 
 /**
- * Week grid: one row per person, sticky name column, ✓ for IN and +2h for overtime (Addendum 7 §6).
+ * Week grid: one row per person, sticky name column, IN / OUT per day and +2h OT for overtime (Addendum 7 §6).
+ * Locked people (verified for payroll) show their verified timesheet's days instead of attendance.
  * Tapping a cell opens the editor (onPick). Read-only when onPick is not given.
  */
 export function WeekGrid({ week, onPick, showDepartment }: { week: AttendanceWeek; onPick?: (crew: AttendanceCrew, date: string) => void; showDepartment?: boolean }) {
@@ -64,7 +65,7 @@ export function WeekGrid({ week, onPick, showDepartment }: { week: AttendanceWee
               <tr key={c.id} className="border-t border-slate-100">
                 <th scope="row" className="sticky left-0 z-10 bg-white text-left px-3 py-2 font-normal">
                   <div className="flex items-center gap-1.5"><span className="font-semibold text-slate-900">{fullName(c)}</span><Badge badge={c.badge} />{c.locked && <Lock size={12} className="text-slate-400" aria-label="Week verified for payroll" />}</div>
-                  <div className="text-xs text-slate-400">{c.crew_number}</div>
+                  <div className="text-xs text-slate-400">{c.crew_number}{c.days_from === 'timesheet' ? ' · from verified timesheet' : ''}</div>
                 </th>
                 {c.days.map(d => {
                   const future = d.date > week.today;
@@ -72,10 +73,12 @@ export function WeekGrid({ week, onPick, showDepartment }: { week: AttendanceWee
                   return (
                     <td key={d.date} className={`p-0 text-center ${d.date === week.today ? 'bg-blue-50/50' : ''}`}>
                       <button type="button" disabled={!editable} onClick={() => onPick?.(c, d.date)}
-                        aria-label={`${fullName(c)} ${d.date}: ${d.is_in ? `IN${d.ot_hours ? `, ${d.ot_hours} hours overtime` : ''}` : 'not in'}`}
+                        aria-label={`${fullName(c)} ${d.date}: ${d.is_in ? `IN${d.ot_hours ? `, ${d.ot_hours} hours overtime` : ''}` : future ? 'not yet' : 'out'}`}
                         className={`w-full min-h-[52px] flex flex-col items-center justify-center ${editable ? 'active:bg-slate-100 hover:bg-slate-50' : 'cursor-default'} ${d.is_in ? 'bg-green-50' : ''}`}>
-                        {d.is_in ? <Check size={20} className="text-green-600" /> : <span className="text-slate-300">–</span>}
-                        {d.ot_hours > 0 && <span className="text-xs font-bold text-amber-600">+{d.ot_hours}h</span>}
+                        {d.is_in
+                          ? <span className="inline-flex items-center gap-0.5 text-sm font-bold text-green-700"><Check size={16} />IN</span>
+                          : future ? <span className="text-slate-300">–</span> : <span className="text-xs font-semibold text-slate-400">OUT</span>}
+                        {d.ot_hours > 0 && <span className="text-xs font-bold text-amber-600">+{d.ot_hours}h OT</span>}
                       </button>
                     </td>
                   );
