@@ -11,6 +11,7 @@ const ExcelJS = require('exceljs');
 const { S3Client, PutObjectCommand, GetObjectCommand } = require('@aws-sdk/client-s3');
 const db = require('../config/db');
 const { decrypt } = require('../config/crypto');
+const { buildLookups, makeReadable } = require('./exportReadable');
 
 const BUCKET = process.env.AWS_S3_BUCKET || 'deepsiant-assets-prod';
 const REGION = process.env.AWS_REGION || 'eu-north-1';
@@ -366,6 +367,9 @@ async function executeDataSync({
     let tablesSynced = 0;
     let totalBytesSum = 0;
 
+    // Names for every link (production, crew member, user…) so the workbook shows names, not IDs.
+    const lookups = await buildLookups(db);
+
     // Fetch and process each table
     for (const item of dataQueries) {
       try {
@@ -374,6 +378,7 @@ async function executeDataSync({
         if (item.transform) {
           rows = item.transform(rows);
         }
+        rows = makeReadable(rows, lookups, item.sheetName);
 
         const count = rows.length;
         summaryMeta[item.sheetName] = count;
