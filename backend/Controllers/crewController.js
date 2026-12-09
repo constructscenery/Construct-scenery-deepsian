@@ -488,7 +488,40 @@ const linkToProduction = async (req, res) => {
     );
     res.status(201).json(rows[0]);
   } catch (err) {
+    if (err.code === '23505') return res.status(409).json({ error: 'Already linked to this production' });
     res.status(500).json({ error: err.message });
+  }
+};
+
+// ─── DELETE /api/crew/:id/productions/:productionId ──────────────────────────
+// Removes the production assignment only. Timesheets, attendance and documents for that production are kept
+// (payroll history). Afterwards the person no longer shows on that production's crew list / HOD tablet,
+// except for weeks they already have a timesheet or attendance.
+const PC_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const unlinkFromProduction = async (req, res) => {
+  const { id, productionId } = req.params;
+  if (!PC_UUID_RE.test(String(id)) || !PC_UUID_RE.test(String(productionId)))
+    return res.status(404).json({ error: 'Not linked to this production' });
+  try {
+    const { rows: [removed] } = await db.query(
+      `DELETE FROM production_crew WHERE crew_member_id = $1 AND production_id = $2
+       RETURNING id, start_date, end_date,
+                 (SELECT name FROM productions WHERE id = $2) AS production_name,
+                 (SELECT first_name || ' ' || last_name FROM crew_members WHERE id = $1) AS crew_name,
+                 (SELECT COUNT(*)::int FROM timesheets t WHERE t.crew_member_id = $1 AND t.production_id = $2) AS timesheets_kept`,
+      [id, productionId]
+    );
+    if (!removed) return res.status(404).json({ error: 'Not linked to this production' });
+    await logAudit({
+      userId: req.user?.id, userName: req.user?.full_name, userRole: req.user?.role,
+      productionId, category: 'crew', action: 'crew_unlinked_from_production', entityType: 'crew_member', entityId: id,
+      details: `${removed.crew_name} unlinked from ${removed.production_name}`,
+      metadata: { start_date: removed.start_date, end_date: removed.end_date, timesheets_kept: removed.timesheets_kept },
+    });
+    res.json({ message: 'Unlinked from production', production_name: removed.production_name, timesheets_kept: removed.timesheets_kept });
+  } catch (err) {
+    console.error('unlinkFromProduction:', err);
+    res.status(500).json({ error: 'Unable to unlink' });
   }
 };
 
@@ -1145,7 +1178,7 @@ Construct Scenery Limited · Unit 4C Canal Wharf, Station Road, Langley, SL3 6EG
 
 module.exports = {
   getTrades, getAllCrew, createCrewMember, getCrewById, updateCrewMember, updateAvailability,
-  deleteCrewMember, restoreCrewMember, addDocument, deleteDocument, linkToProduction,
+  deleteCrewMember, restoreCrewMember, addDocument, deleteDocument, linkToProduction, unlinkFromProduction,
   getImportTemplate, previewImport, importCSV,
   getCrewEarningsReport, sendCrewEarningsReport,
 };

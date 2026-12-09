@@ -526,12 +526,32 @@ export default function CrewDetailPage() {
 
   const [showEdit, setShowEdit]       = useState(false);
   const [showLink, setShowLink]       = useState(false);
+  // Unlink from a production: two-step in the row (office roles only — guests are read-only).
+  const canLink = !!user && ['managing_director', 'construction_accountant', 'construction_coordinator'].includes(user.role);
+  const [unlinkTarget, setUnlinkTarget] = useState<string | null>(null);
+  const [unlinking, setUnlinking] = useState(false);
+  const [unlinkMsg, setUnlinkMsg] = useState('');
   const [showEarningsModal, setShowEarningsModal] = useState(false);
   const [uploadContext, setUploadContext] = useState<'crew_identity' | 'crew_contract' | null>(null);
   const [deletingDoc, setDeletingDoc] = useState<string | null>(null);
   const [updatingAvailability, setUpdatingAvailability] = useState(false);
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const isCoordinator = true;
+
+  const handleUnlink = async (productionId: string, productionName: string) => {
+    if (!member) return;
+    setUnlinking(true);
+    try {
+      const r = await crewApi.unlinkFromProduction(member.id, productionId);
+      setUnlinkTarget(null);
+      setUnlinkMsg(`Unlinked from ${productionName}.${r.timesheets_kept ? ` ${r.timesheets_kept} timesheet${r.timesheets_kept === 1 ? '' : 's'} on it kept.` : ''}`);
+      setMember(prev => prev && ({ ...prev, production_history: prev.production_history.filter(ph => ph.prod_id !== productionId) }));
+    } catch (err) {
+      setUnlinkMsg(err instanceof Error ? err.message : 'Could not unlink');
+    } finally {
+      setUnlinking(false);
+    }
+  };
 
   const handleUpdateAvailability = async (newStatus: CrewAvailabilityStatus) => {
     if (!member) return;
@@ -600,7 +620,7 @@ export default function CrewDetailPage() {
         <EditCrewModal member={m} onClose={() => setShowEdit(false)} onSaved={() => { setShowEdit(false); load(); }} />
       )}
       {showLink && m && (
-        <LinkProductionModal crewId={m.id} onClose={() => setShowLink(false)} onLinked={() => { setShowLink(false); load(); }} />
+        <LinkProductionModal crewId={m.id} onClose={() => setShowLink(false)} onLinked={() => { setShowLink(false); setUnlinkMsg(''); load(); }} />
       )}
       {uploadContext && m && (
         <UploadDocModal
@@ -835,7 +855,7 @@ export default function CrewDetailPage() {
                   <h3 className="text-slate-900 font-semibold text-sm">Productions</h3>
                   <p className="text-slate-400 text-xs mt-0.5">{m.production_history.length} production{m.production_history.length !== 1 ? 's' : ''} linked</p>
                 </div>
-                {canEdit && (
+                {canLink && (
                   <button
                     onClick={() => setShowLink(true)}
                     className="flex items-center gap-2 px-3 py-1.5 bg-blue-600 text-white text-xs font-medium rounded-lg hover:bg-blue-700"
@@ -845,6 +865,7 @@ export default function CrewDetailPage() {
                   </button>
                 )}
               </div>
+              {unlinkMsg && <p role="status" className="px-5 py-2 text-xs text-slate-600 bg-slate-50 border-b border-slate-100">{unlinkMsg}</p>}
               {m.production_history.length === 0 ? (
                 <div className="px-5 py-8 text-center text-slate-400 text-sm">Not linked to any productions yet.</div>
               ) : (
@@ -857,6 +878,16 @@ export default function CrewDetailPage() {
                           {fmtDate(ph.start_date)} – {fmtDate(ph.end_date)}
                         </p>
                       </div>
+                      {unlinkTarget === ph.prod_id ? (
+                        <div className="flex items-center gap-2 text-xs" role="group" aria-label={`Unlink from ${ph.prod_name}`}>
+                          <span className="text-slate-600">Unlink? Timesheets stay.</span>
+                          <button type="button" disabled={unlinking} onClick={() => handleUnlink(ph.prod_id, ph.prod_name)}
+                            className="px-2 py-1 rounded-md bg-red-600 text-white font-medium hover:bg-red-700 disabled:opacity-60">
+                            {unlinking ? 'Unlinking…' : 'Unlink'}
+                          </button>
+                          <button type="button" disabled={unlinking} onClick={() => setUnlinkTarget(null)} className="px-2 py-1 text-slate-600 hover:text-slate-800">Cancel</button>
+                        </div>
+                      ) : (
                       <div className="flex items-center gap-3">
                         <span className="text-slate-400 text-xs capitalize">{ph.prod_status?.replace(/_/g, ' ')}</span>
                         <button
@@ -865,7 +896,14 @@ export default function CrewDetailPage() {
                         >
                           <Link2 size={11} /> View
                         </button>
+                        {canLink && (
+                          <button type="button" onClick={() => { setUnlinkMsg(''); setUnlinkTarget(ph.prod_id); }}
+                            className="text-red-600 text-xs hover:underline" aria-label={`Unlink from ${ph.prod_name}`}>
+                            Unlink
+                          </button>
+                        )}
                       </div>
+                      )}
                     </div>
                   ))}
                 </div>

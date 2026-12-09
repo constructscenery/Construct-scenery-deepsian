@@ -1075,6 +1075,9 @@ export const crewApi = {
     request<{ bectu: Record<string, string[]>; non_bectu: string[] }>('/api/crew/trades'),
   linkToProduction: (id: string, data: { production_id: string; start_date?: string; end_date?: string }) =>
     request<{ id: string }>(`/api/crew/${id}/productions`, { method: 'POST', body: data }),
+  /** Removes the production link only — timesheets, attendance and documents stay. */
+  unlinkFromProduction: (id: string, productionId: string) =>
+    request<{ message: string; production_name: string; timesheets_kept: number }>(`/api/crew/${id}/productions/${productionId}`, { method: 'DELETE' }),
   uploadDocument: (id: string, formData: FormData) =>
     fetch(`/api/crew/${id}/documents`, {
       method: 'POST',

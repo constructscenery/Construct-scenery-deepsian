@@ -2321,6 +2321,12 @@ Run `npm run migration:run` (`1796639719117-TimesheetAttendanceFill`). Until it 
 - **POST** `/api/assets-plant/<id>/barcode` (office roles) → **200** `{ asset }` with the next code assigned; **409** `{ code: "HAS_BARCODE" }` if the asset already has one (existing codes are never replaced); **404** unknown asset. Audit action `asset_barcode_generated`.
 - UI: Barcode column shows a scannable image (click → label to print or download as PNG). Assets without a code show **Generate barcode**; the asset and ladder forms have a **Generate** button.
 
+
+**Crew ↔ production link (9 Dec 2026)**
+- **DELETE** `/api/crew/<id>/productions/<productionId>` (MD, Accountant, Coordinator; guest/HOD → 403) → **200** `{ message, production_name, timesheets_kept }`; **404** if not linked. Removes the link only — timesheets, attendance and documents stay. Audit action `crew_unlinked_from_production`.
+- After unlinking, the person drops off that production's HOD tablet from the next week; a week where they already have attendance or a timesheet still shows them, so nothing recorded disappears.
+- **POST** `/api/crew/<id>/productions` for a production they're already linked to → **409** `Already linked to this production` (was a 500).
+- HOD department = the **Trade** on the HOD's own crew record; the tablet lists linked crew whose Trade matches (case-insensitive).
 ---
 
 ## COMMON ERRORS REFERENCE
