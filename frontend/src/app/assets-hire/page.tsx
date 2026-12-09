@@ -257,7 +257,7 @@ function AssetsHirePageInner() {
 
   return (
     <div className="flex flex-col flex-1 min-w-0 bg-slate-50 min-h-screen text-slate-800">
-      <TopBar title="Module 8 — Assets & Hire Equipment" />
+      <TopBar title="Assets & Hire Equipment" />
 
       {/* Toast Notification */}
       {notification && (
@@ -393,8 +393,8 @@ function AssetsHirePageInner() {
           <button
             onClick={() => setActiveTab('scanner')}
             className={`flex items-center gap-2 px-5 py-3 border-b-2 font-normal text-sm text-slate-600 transition-all ${activeTab === 'scanner'
-                ? 'border-blue-600 bg-blue-50/40 rounded-t-lg text-blue-600 font-medium'
-                : 'border-transparent hover:border-slate-300'
+              ? 'border-blue-600 bg-blue-50/40 rounded-t-lg text-blue-600 font-medium'
+              : 'border-transparent hover:border-slate-300'
               }`}
           >
             <ScanLine size={17} />
@@ -403,8 +403,8 @@ function AssetsHirePageInner() {
           <button
             onClick={() => setActiveTab('vehicles')}
             className={`flex items-center gap-2 px-5 py-3 border-b-2 font-normal text-sm text-slate-600 transition-all ${activeTab === 'vehicles'
-                ? 'border-blue-600 bg-blue-50/40 rounded-t-lg'
-                : 'border-transparent hover:border-slate-300'
+              ? 'border-blue-600 bg-blue-50/40 rounded-t-lg'
+              : 'border-transparent hover:border-slate-300'
               }`}
           >
             {sidebarIcons && <Truck size={17} />}
@@ -418,8 +418,8 @@ function AssetsHirePageInner() {
           <button
             onClick={() => setActiveTab('hire')}
             className={`flex items-center gap-2 px-5 py-3 border-b-2 font-normal text-sm text-slate-600 transition-all ${activeTab === 'hire'
-                ? 'border-blue-600 bg-blue-50/40 rounded-t-lg'
-                : 'border-transparent hover:border-slate-300'
+              ? 'border-blue-600 bg-blue-50/40 rounded-t-lg'
+              : 'border-transparent hover:border-slate-300'
               }`}
           >
             {sidebarIcons && <Wrench size={17} />}
@@ -433,8 +433,8 @@ function AssetsHirePageInner() {
           <button
             onClick={() => setActiveTab('buildings')}
             className={`flex items-center gap-2 px-5 py-3 border-b-2 font-normal text-sm text-slate-600 transition-all ${activeTab === 'buildings'
-                ? 'border-blue-600 bg-blue-50/40 rounded-t-lg'
-                : 'border-transparent hover:border-slate-300'
+              ? 'border-blue-600 bg-blue-50/40 rounded-t-lg'
+              : 'border-transparent hover:border-slate-300'
               }`}
           >
             {sidebarIcons && <Building2 size={17} />}
@@ -444,8 +444,8 @@ function AssetsHirePageInner() {
           <button
             onClick={() => setActiveTab('assets')}
             className={`flex items-center gap-2 px-5 py-3 border-b-2 font-normal text-sm text-slate-600 transition-all ${activeTab === 'assets'
-                ? 'border-blue-600 bg-blue-50/40 rounded-t-lg'
-                : 'border-transparent hover:border-slate-300'
+              ? 'border-blue-600 bg-blue-50/40 rounded-t-lg'
+              : 'border-transparent hover:border-slate-300'
               }`}
           >
             {sidebarIcons && <Truck size={17} />}
@@ -455,8 +455,8 @@ function AssetsHirePageInner() {
           <button
             onClick={() => setActiveTab('it')}
             className={`flex items-center gap-2 px-5 py-3 border-b-2 font-normal text-sm text-slate-600 transition-all ${activeTab === 'it'
-                ? 'border-blue-600 bg-blue-50/40 rounded-t-lg'
-                : 'border-transparent hover:border-slate-300'
+              ? 'border-blue-600 bg-blue-50/40 rounded-t-lg'
+              : 'border-transparent hover:border-slate-300'
               }`}
           >
             {sidebarIcons && <Sparkles size={17} />}
@@ -466,8 +466,8 @@ function AssetsHirePageInner() {
           <button
             onClick={() => setActiveTab('ladders')}
             className={`flex items-center gap-2 px-5 py-3 border-b-2 font-normal text-sm text-slate-600 transition-all ${activeTab === 'ladders'
-                ? 'border-blue-600 bg-blue-50/40 rounded-t-lg'
-                : 'border-transparent hover:border-slate-300'
+              ? 'border-blue-600 bg-blue-50/40 rounded-t-lg'
+              : 'border-transparent hover:border-slate-300'
               }`}
           >
             {sidebarIcons && <Barcode size={17} />}
@@ -477,8 +477,8 @@ function AssetsHirePageInner() {
           <button
             onClick={() => setActiveTab('containers')}
             className={`flex items-center gap-2 px-5 py-3 border-b-2 font-normal text-sm text-slate-600 transition-all ${activeTab === 'containers'
-                ? 'border-blue-600 bg-blue-50/40 rounded-t-lg text-blue-600 font-medium'
-                : 'border-transparent hover:border-slate-300'
+              ? 'border-blue-600 bg-blue-50/40 rounded-t-lg text-blue-600 font-medium'
+              : 'border-transparent hover:border-slate-300'
               }`}
           >
             {sidebarIcons && <Box size={17} />}
