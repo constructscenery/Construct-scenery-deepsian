@@ -1,6 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import ScannerPanel from '@/components/assets/ScannerPanel';
 import BuildingsTab from './components/BuildingsTab';
 import AssetsPlantTab from './components/AssetsPlantTab';
 import ITResourcesTab from './components/ITResourcesTab';
@@ -11,7 +13,7 @@ import {
   Truck, Wrench, ShieldAlert, AlertTriangle, CheckCircle2, Clock,
   Plus, Search, Filter, Pencil, Trash2, Calendar, FileText,
   Building2, ArrowRight, RefreshCw, Download, Check, X,
-  ChevronRight, ExternalLink, Sparkles, User, AlertCircle, Barcode, Box
+  ChevronRight, ExternalLink, Sparkles, User, AlertCircle, Barcode, Box, ScanLine
 } from 'lucide-react';
 import {
   vehiclesApi, hireEquipmentApi, assetsHireApi, productionsApi, suppliersApi,
@@ -39,14 +41,30 @@ const EQUIPMENT_TYPES = [
   'Dust Extractor', 'Heater / Dryer', 'Other'
 ];
 
+// Sub-tabs; ?tab=<key> opens one directly (e.g. /assets-hire?tab=scanner — /scan redirects there).
+const TABS = ['vehicles', 'hire', 'buildings', 'assets', 'it', 'ladders', 'containers', 'scanner'] as const;
+type AssetsHireTab = typeof TABS[number];
+const isTab = (v: string | null): v is AssetsHireTab => !!v && (TABS as readonly string[]).includes(v);
+
 export default function AssetsHirePage() {
+  return <Suspense fallback={null}><AssetsHirePageInner /></Suspense>;
+}
+
+function AssetsHirePageInner() {
   const { user } = useAuth();
   const { sidebarIcons } = useUIPreferences();
   const isGuest = user?.role === 'guest';
   const canWrite = !isGuest;
 
-  // Active sub-module tab
-  const [activeTab, setActiveTab] = useState<'vehicles' | 'hire' | 'buildings' | 'assets' | 'it' | 'ladders' | 'containers'>('vehicles');
+  // Active sub-module tab (kept in the URL so a refresh or a bookmark opens the same tab)
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const [activeTab, setActiveTabState] = useState<AssetsHireTab>(() => { const t = searchParams.get('tab'); return isTab(t) ? t : 'vehicles'; });
+  // An unknown code scanned on the Scanner tab → open the new asset / ladder form with that code filled in.
+  const [registerCode, setRegisterCode] = useState<{ kind: 'asset' | 'ladder'; code: string } | null>(null);
+  const showTab = (t: AssetsHireTab) => { setActiveTabState(t); router.replace(t === 'vehicles' ? '/assets-hire' : `/assets-hire?tab=${t}`, { scroll: false }); };
+  const setActiveTab = (t: AssetsHireTab) => { setRegisterCode(null); showTab(t); };
+  const registerScanned = (kind: 'asset' | 'ladder', code: string) => { setRegisterCode({ kind, code }); showTab(kind === 'asset' ? 'assets' : 'ladders'); };
 
   // Data states
   const [summary, setSummary] = useState<AssetsHireSummary | null>(null);
@@ -266,7 +284,7 @@ export default function AssetsHirePage() {
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">
-            {isCoordinatorOrMD && (
+            {isCoordinatorOrMD && activeTab !== 'scanner' && (
               <>
                 <button
                   onClick={handleTriggerComplianceCheck}
@@ -300,8 +318,8 @@ export default function AssetsHirePage() {
           </div>
         </div>
 
-        {/* Top KPI Metrics Bar */}
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
+        {/* Top KPI Metrics Bar — hidden on the Scanner tab so the scan box is at the top of the tablet screen */}
+        {activeTab !== 'scanner' && <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
           <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm hover:border-slate-300 transition-all flex flex-col justify-between">
             <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Fleet Vehicles</span>
             <div className="flex items-baseline justify-between mt-2">
@@ -367,10 +385,21 @@ export default function AssetsHirePage() {
             </div>
             <span className="text-xs text-slate-400 mt-1">Across productions</span>
           </div>
-        </div>
+        </div>}
 
         {/* Sub-module Tab Switcher */}
-        <div className="flex items-center gap-2 border-b border-slate-200 pb-0">
+        <div className="flex items-center gap-2 border-b border-slate-200 pb-0 overflow-x-auto whitespace-nowrap">
+          {/* First, so it's always visible on the tablet (the tab row scrolls at that width). */}
+          <button
+            onClick={() => setActiveTab('scanner')}
+            className={`flex items-center gap-2 px-5 py-3 border-b-2 font-normal text-sm text-slate-600 transition-all ${activeTab === 'scanner'
+                ? 'border-blue-600 bg-blue-50/40 rounded-t-lg text-blue-600 font-medium'
+                : 'border-transparent hover:border-slate-300'
+              }`}
+          >
+            <ScanLine size={17} />
+            <span>Scanner</span>
+          </button>
           <button
             onClick={() => setActiveTab('vehicles')}
             className={`flex items-center gap-2 px-5 py-3 border-b-2 font-normal text-sm text-slate-600 transition-all ${activeTab === 'vehicles'
@@ -455,6 +484,7 @@ export default function AssetsHirePage() {
             {sidebarIcons && <Box size={17} />}
             <span>Containers</span>
           </button>
+
         </div>
 
         {/* ─── TAB 1: VEHICLE ASSET REGISTER ─────────────────────────────────── */}
@@ -850,10 +880,11 @@ export default function AssetsHirePage() {
         )}
         {/* ─── NEW TABS ──────────────────────────────────────────────────────── */}
         {activeTab === 'buildings' && <BuildingsTab isCoordinatorOrMD={isCoordinatorOrMD} />}
-        {activeTab === 'assets' && <AssetsPlantTab isCoordinatorOrMD={isCoordinatorOrMD} productions={productions} />}
+        {activeTab === 'assets' && <AssetsPlantTab isCoordinatorOrMD={isCoordinatorOrMD} productions={productions} newBarcode={registerCode?.kind === 'asset' ? registerCode.code : undefined} />}
         {activeTab === 'it' && <ITResourcesTab isCoordinatorOrMD={isCoordinatorOrMD} />}
-        {activeTab === 'ladders' && <LaddersTab isCoordinatorOrMD={isCoordinatorOrMD} />}
+        {activeTab === 'ladders' && <LaddersTab isCoordinatorOrMD={isCoordinatorOrMD} newBarcode={registerCode?.kind === 'ladder' ? registerCode.code : undefined} />}
         {activeTab === 'containers' && <ContainersTab isCoordinatorOrMD={isCoordinatorOrMD} productions={productions} />}
+        {activeTab === 'scanner' && <ScannerPanel onRegister={isCoordinatorOrMD ? registerScanned : undefined} />}
 
       </main>
 

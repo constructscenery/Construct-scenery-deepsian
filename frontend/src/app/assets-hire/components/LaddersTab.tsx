@@ -38,7 +38,18 @@ const CONDITIONS = [
   { label: 'Damaged / Failed (Out of Service)', value: 'Damaged' },
 ];
 
-export default function LaddersTab({ isCoordinatorOrMD }: { isCoordinatorOrMD: boolean }) {
+// Next inspection: 6 months after the given date.
+const addSixMonths = (dateStr: string) => {
+  if (!dateStr) return '';
+  const d = new Date(dateStr);
+  d.setMonth(d.getMonth() + 6);
+  return d.toISOString().split('T')[0];
+};
+
+export default function LaddersTab({ isCoordinatorOrMD, newBarcode }: { isCoordinatorOrMD: boolean; newBarcode?: string }) {
+  // newBarcode: an unknown code from the Scanner tab — open the new-ladder form with it filled in (office roles only).
+  const startNew = !!newBarcode && isCoordinatorOrMD;
+  const todayIso = () => new Date().toISOString().split('T')[0];
   const [ladders, setLadders] = useState<Ladder[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -47,7 +58,7 @@ export default function LaddersTab({ isCoordinatorOrMD }: { isCoordinatorOrMD: b
   const [showArchived, setShowArchived] = useState(false);
 
   // Add / Edit Modal state
-  const [showModal, setShowModal] = useState(false);
+  const [showModal, setShowModal] = useState(startNew);
   const [editingLadder, setEditingLadder] = useState<Ladder | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -74,11 +85,11 @@ export default function LaddersTab({ isCoordinatorOrMD }: { isCoordinatorOrMD: b
   const [permanentDeleting, setPermanentDeleting] = useState(false);
 
   // Form states for Add / Edit
-  const [barcode, setBarcode] = useState('');
+  const [barcode, setBarcode] = useState(newBarcode ?? '');
   const [ladderType, setLadderType] = useState('Step Ladder');
-  const [inspectionDate, setInspectionDate] = useState('');
+  const [inspectionDate, setInspectionDate] = useState(() => (startNew ? todayIso() : ''));
   const [condition, setCondition] = useState('Good');
-  const [nextInspectionDue, setNextInspectionDue] = useState('');
+  const [nextInspectionDue, setNextInspectionDue] = useState(() => (startNew ? addSixMonths(todayIso()) : ''));
   const [location, setLocation] = useState('');
   const [inspectorName, setInspectorName] = useState('');
   const [reminderDays, setReminderDays] = useState(14);
@@ -117,12 +128,7 @@ export default function LaddersTab({ isCoordinatorOrMD }: { isCoordinatorOrMD: b
   }, [loadData]);
 
   // Helper to add 6 months to a date string
-  const calculateNextDue = (dateStr: string) => {
-    if (!dateStr) return '';
-    const d = new Date(dateStr);
-    d.setMonth(d.getMonth() + 6);
-    return d.toISOString().split('T')[0];
-  };
+  const calculateNextDue = addSixMonths;
 
   const openCreateModal = () => {
     const today = new Date().toISOString().split('T')[0];

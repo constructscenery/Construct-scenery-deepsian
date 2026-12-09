@@ -36,13 +36,14 @@ const conditionBadge = (c: string | null) =>
   : c === 'Good' ? 'bg-green-100 text-green-800'
   : 'bg-slate-100 text-slate-700';
 
-export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isCoordinatorOrMD: boolean; productions: Production[] }) {
+export default function AssetsPlantTab({ isCoordinatorOrMD, productions, newBarcode }: { isCoordinatorOrMD: boolean; productions: Production[]; newBarcode?: string }) {
   const [assets, setAssets] = useState<Asset[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
 
   // Modal states
-  const [showModal, setShowModal] = useState(false);
+  // newBarcode: an unknown code from the Scanner tab — open the new-asset form with it filled in (office roles only).
+  const [showModal, setShowModal] = useState(() => !!newBarcode && isCoordinatorOrMD);
   const [editingAsset, setEditingAsset] = useState<Asset | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Asset | null>(null);
@@ -63,7 +64,7 @@ export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isC
   const [serialNumber, setSerialNumber] = useState('');
   const [assignmentType, setAssignmentType] = useState<'production' | 'location'>('location');
   const [depreciationYears, setDepreciationYears] = useState('');
-  const [barcode, setBarcode] = useState('');
+  const [barcode, setBarcode] = useState(newBarcode ?? '');
   const [location, setLocation] = useState('');
   const [lastServiceDate, setLastServiceDate] = useState('');
   const [imageFile, setImageFile] = useState<File | null>(null);

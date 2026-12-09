@@ -2320,6 +2320,8 @@ Run `npm run migration:run` (`1796639719117-TimesheetAttendanceFill`). Until it 
 - **GET** `/api/scan/next-code` (office roles) → `{ "code": "CS-000123" }`: highest `CS-nnnnnn` on assets **and** ladders + 1. Not reserved — the save still checks uniqueness (**409** if taken).
 - **POST** `/api/assets-plant/<id>/barcode` (office roles) → **200** `{ asset }` with the next code assigned; **409** `{ code: "HAS_BARCODE" }` if the asset already has one (existing codes are never replaced); **404** unknown asset. Audit action `asset_barcode_generated`.
 - UI: Barcode column shows a scannable image (click → label to print or download as PNG). Assets without a code show **Generate barcode**; the asset and ladder forms have a **Generate** button.
+- **Scanner** moved into **Assets & Hire → Scanner** (first tab; master spec §04 places the register in Assets & Hire). `/scan` redirects there; `/assets-hire?tab=<vehicles|hire|buildings|assets|it|ladders|containers|scanner>` opens a tab directly. No API change.
+- Unknown code on the Scanner (MD/Accountant/Coordinator): **New asset with this code** / **New ladder** open the add form with the code filled in (spec: "unknown codes offer authorised registration … never silently create duplicates"). Guests can look up only.
 
 
 **Crew ↔ production link (9 Dec 2026)**
