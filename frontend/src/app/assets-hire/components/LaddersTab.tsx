@@ -7,7 +7,8 @@ import {
   Tag, MapPin, Eye, Wrench, RefreshCw
 } from 'lucide-react';
 import { History, ShieldCheck } from 'lucide-react';
-import { laddersApi, Ladder, LadderReminder, type LadderEvent } from '@/lib/api';
+import { laddersApi, scanApi, Ladder, LadderReminder, type LadderEvent } from '@/lib/api';
+import { BarcodeCell } from '@/components/assets/BarcodeImage';
 import { useAuth } from '@/contexts/AuthContext';
 import { InspectionForm, ReturnToServiceForm, LadderStatusBadge, LadderEventList } from '@/components/assets/LadderForms';
 import { EmptyStateRow } from '@/components/EmptyState';
@@ -89,6 +90,11 @@ export default function LaddersTab({ isCoordinatorOrMD }: { isCoordinatorOrMD: b
   const showToast = (type: 'success' | 'error', message: string) => {
     setToast({ type, message });
     setTimeout(() => setToast(null), 4000);
+  };
+  // New ladder without a label: next free CS-nnnnnn (checked again on save).
+  const fillNewCode = async () => {
+    try { setBarcode((await scanApi.nextCode()).code); }
+    catch (err) { showToast('error', err instanceof Error ? err.message : 'Could not generate a barcode'); }
   };
 
   const loadData = useCallback(async () => {
@@ -560,13 +566,8 @@ export default function LaddersTab({ isCoordinatorOrMD }: { isCoordinatorOrMD: b
                     {/* Barcode / ID */}
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
-                        <div className="p-1.5 bg-slate-100 text-slate-700 rounded-md border border-slate-200">
-                          <Barcode size={16} />
-                        </div>
                         <div>
-                          <div className="font-mono font-bold text-slate-900 text-sm tracking-wide">
-                            {l.barcode}
-                          </div>
+                          <BarcodeCell value={l.barcode} title={`Ladder ${l.barcode}${l.ladder_type ? ` · ${l.ladder_type}` : ''}`} />
                           {l.is_archived && (
                             <span className="text-xs uppercase font-bold text-amber-700 bg-amber-100 px-1.5 py-0.2 rounded">
                               Archived
@@ -759,6 +760,11 @@ export default function LaddersTab({ isCoordinatorOrMD }: { isCoordinatorOrMD: b
                       className="w-full pl-9 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-semibold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                   </div>
+                  {!barcode.trim() && (
+                    <button type="button" onClick={fillNewCode} className="mt-1.5 text-xs font-semibold text-blue-700 hover:underline">
+                      No label yet? Generate a barcode
+                    </button>
+                  )}
                 </div>
 
                 <div>

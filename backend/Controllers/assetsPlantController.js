@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const db = require('../config/db');
 const fileStorage = require('../services/fileStorage');
-const { MAX_BARCODE, UUID_RE, cleanBarcode, findBarcodeOwner, barcodeTakenMessage } = require('../services/barcodes');
+const { MAX_BARCODE, UUID_RE, cleanBarcode, findBarcodeOwner, barcodeTakenMessage, nextGeneratedBarcode, GENERATE_LOCK } = require('../services/barcodes');
 const { logAudit } = require('../services/auditService');
 
 const PHOTO_MIME_TYPES = ['image/jpeg', 'image/png'];
@@ -519,7 +519,38 @@ const deleteImage = async (req, res) => {
   }
 };
 
+// POST /api/assets-plant/:id/barcode — give an asset without a barcode the next CS-nnnnnn label code.
+// An existing code is never replaced (409); change it in Edit if a label really has to change.
+const generateBarcode = async (req, res) => {
+  const { id } = req.params;
+  if (!UUID_RE.test(String(id))) return res.status(404).json({ error: 'Asset not found' });
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [GENERATE_LOCK]);
+    const { rows: [asset] } = await client.query('SELECT id, name, barcode FROM assets WHERE id = $1 FOR UPDATE', [id]);
+    if (!asset) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Asset not found' }); }
+    if (cleanBarcode(asset.barcode)) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: `This asset already has barcode ${cleanBarcode(asset.barcode)}`, code: 'HAS_BARCODE' });
+    }
+    const code = await nextGeneratedBarcode(client);
+    const { rows: [updated] } = await client.query('UPDATE assets SET barcode = $2, updated_at = NOW() WHERE id = $1 RETURNING *', [id, code]);
+    await logAudit({ client, userId: req.user?.id, userName: req.user?.full_name, userRole: req.user?.role, category: 'assets',
+      action: 'asset_barcode_generated', entityType: 'asset', entityId: id, details: `${asset.name}: barcode ${code}` });
+    await client.query('COMMIT');
+    res.json({ asset: publicAsset(updated) });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('generateBarcode error:', err);
+    res.status(500).json({ error: 'Unable to generate a barcode' });
+  } finally {
+    client.release();
+  }
+};
+
 module.exports = {
+  generateBarcode,
   getLocations,
   createLocation,
   updateLocation, moveAsset, getMovements, uploadImage, viewImage, deleteImage,

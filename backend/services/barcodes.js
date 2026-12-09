@@ -28,4 +28,22 @@ async function findBarcodeOwner(db, barcode, { assetId = null, ladderId = null }
 const barcodeTakenMessage = (code, owner) =>
   `Barcode ${code} is already used by ${owner.type === 'asset' ? 'an asset' : 'a ladder'}. Each label must be unique.`;
 
-module.exports = { MAX_BARCODE, UUID_RE, cleanBarcode, findBarcodeOwner, barcodeTakenMessage };
+/**
+ * Generated label codes (9 Dec 2026): CS-000001, CS-000002 … — one sequence across assets and ladders.
+ * Returns the next free code (highest CS-nnnnnn in use + 1). Codes are never reused: archived ladders keep theirs.
+ * Pass a client inside a transaction holding GENERATE_LOCK to assign it race-free.
+ */
+const GENERATED_PREFIX = 'CS-';
+const GENERATE_LOCK = 'barcode-generate';
+async function nextGeneratedBarcode(db) {
+  const { rows: [r] } = await db.query(
+    `SELECT COALESCE(MAX(SUBSTRING(UPPER(BTRIM(barcode)) FROM 4)::int), 0) AS n FROM (
+       SELECT barcode FROM assets  WHERE UPPER(BTRIM(barcode)) ~ '^CS-[0-9]{6}$'
+       UNION ALL
+       SELECT barcode FROM ladders WHERE UPPER(BTRIM(barcode)) ~ '^CS-[0-9]{6}$'
+     ) x`
+  );
+  return `${GENERATED_PREFIX}${String(Number(r.n) + 1).padStart(6, '0')}`;
+}
+
+module.exports = { MAX_BARCODE, UUID_RE, cleanBarcode, findBarcodeOwner, barcodeTakenMessage, nextGeneratedBarcode, GENERATE_LOCK };

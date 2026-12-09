@@ -17,6 +17,7 @@ router.delete('/:id', assetsPlantController.deleteAsset);
 
 // Barcode tracking: scanner moves + history
 router.post('/:id/move', assetsPlantController.moveAsset);
+router.post('/:id/barcode', assetsPlantController.generateBarcode); // assigns the next CS-nnnnnn when the asset has none
 router.get('/:id/movements', assetsPlantController.getMovements);
 
 // Image thumbnail

@@ -7,13 +7,14 @@ import Link from 'next/link';
 import {
   ChevronLeft, ChevronRight, CheckCircle2, AlertCircle, Loader2,
   Mail, Paperclip, ShieldCheck, X, Plus, ExternalLink, UserX, Send, FileText,
-  ChevronDown, Download, Search, Trash2, FileUp, FileSpreadsheet, CheckSquare, Printer, Copy, Users,
+  ChevronDown, Download, Search, Trash2, FileUp, FileSpreadsheet, CheckSquare, Printer, Copy, Users, ClipboardCheck,
 } from 'lucide-react';
 import { buildCrewSplit, crewSplitText } from '@/lib/crewOrder';
 import { printPdfBlob, printOutcomeMessage } from '@/lib/printPdf';
 import TimesheetImportModal from './TimesheetImportModal';
 import SendTimesheetsChecklistModal from './SendTimesheetsChecklistModal';
 import PayeReportModal from './PayeReportModal';
+import FillFromAttendanceModal from './FillFromAttendanceModal';
 import {
   timesheetsApi, productionsApi, crewApi,
   Timesheet, TimesheetStatus, Production, GatewayError, CrewMember, WeeklyTimesheetDocument,
@@ -913,6 +914,8 @@ export default function TimesheetsPage() {
   const [deleteTsModal, setDeleteTsModal] = useState<Timesheet | null>(null);
   const [showHardCopiesModal, setShowHardCopiesModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
+  const [showFillModal, setShowFillModal] = useState(false);
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [showSendChecklistModal, setShowSendChecklistModal] = useState(false);
   const [showPayeReport, setShowPayeReport] = useState(false);
   const [weeklyDocs, setWeeklyDocs] = useState<WeeklyTimesheetDocument[]>([]);
@@ -1239,6 +1242,18 @@ export default function TimesheetsPage() {
   };
 
   // Verify handler
+  const handleMarkReviewed = async (id: string) => {
+    setReviewingId(id);
+    try {
+      await timesheetsApi.markReviewed([id]);
+      await loadSheets(true);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Could not mark as reviewed');
+    } finally {
+      setReviewingId(null);
+    }
+  };
+
   const handleVerify = async (id: string) => {
     setVerifying(id);
     try {
@@ -1590,6 +1605,17 @@ export default function TimesheetsPage() {
       {showPayeReport && (
         <PayeReportModal productions={productions} onClose={() => setShowPayeReport(false)} />
       )}
+      {showFillModal && selectedProd && (
+        <FillFromAttendanceModal
+          productionId={selectedProd}
+          productionName={selectedProdName}
+          weekEndingISO={weekEndingISO}
+          weekLabel={fmtWeek(weekEnding)}
+          onClose={() => setShowFillModal(false)}
+          onDone={() => { loadSheets(true); }}
+        />
+      )}
+
       {showImportModal && (
         <TimesheetImportModal
           productions={productions}
@@ -1703,6 +1729,17 @@ export default function TimesheetsPage() {
                 <FileSpreadsheet size={14} className="text-blue-600" />
                 PAYE Report
               </button>
+              {canAct && (
+                <button
+                  onClick={() => setShowFillModal(true)}
+                  disabled={!selectedProd}
+                  className="flex items-center gap-2 text-slate-700 text-sm border border-slate-200 bg-white rounded-lg px-3 py-2 hover:bg-slate-50 shadow-sm disabled:opacity-60 transition-colors font-medium"
+                  title="Create draft timesheets from the HODs' attendance for this production and week"
+                >
+                  <ClipboardCheck size={14} className="text-blue-600" />
+                  Fill from attendance
+                </button>
+              )}
               <button
                 onClick={() => setShowImportModal(true)}
                 className="flex items-center gap-2 text-slate-700 text-sm border border-slate-200 bg-white rounded-lg px-3 py-2 hover:bg-slate-50 shadow-sm transition-colors font-medium"
@@ -2182,6 +2219,9 @@ export default function TimesheetsPage() {
                               <span className={`text-xs px-2 py-0.5 rounded-full font-normal whitespace-nowrap ${badge.className}`}>
                                 {badge.label}
                               </span>
+                              {ts.attendance_filled_at && (!ts.attendance_reviewed_at
+                                ? <span className="text-[11px] leading-tight text-center px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200" title="Created from HOD attendance — check sets, meals and travel, then edit it or mark it reviewed">Filled in by HOD · Needs review</span>
+                                : <span className="text-xs text-slate-400 whitespace-nowrap" title={`Reviewed ${new Date(ts.attendance_reviewed_at).toLocaleDateString('en-GB')}`}>Filled in by HOD</span>)}
                               {ts.amended_at && (
                                 <span className="text-xs text-slate-400 italic whitespace-nowrap">
                                   Amended {new Date(ts.amended_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
@@ -2246,6 +2286,19 @@ export default function TimesheetsPage() {
                                             ? <Loader2 size={13} className="animate-spin text-green-600" />
                                             : <ShieldCheck size={13} className="text-green-600" />}
                                           <span>Verify Timesheet</span>
+                                        </button>
+                                      )}
+
+                                      {/* Filled from HOD attendance and not reviewed yet */}
+                                      {ts.attendance_filled_at && !ts.attendance_reviewed_at && (
+                                        <button
+                                          type="button"
+                                          onClick={() => { setOpenActionsMenu(null); handleMarkReviewed(ts.id); }}
+                                          disabled={reviewingId === ts.id}
+                                          className="w-full text-left px-3 py-1.5 flex items-center gap-2 text-amber-800 hover:bg-amber-50 font-normal transition-colors disabled:opacity-60"
+                                        >
+                                          {reviewingId === ts.id ? <Loader2 size={13} className="animate-spin" /> : <ClipboardCheck size={13} className="text-amber-600" />}
+                                          <span>Mark reviewed</span>
                                         </button>
                                       )}
 

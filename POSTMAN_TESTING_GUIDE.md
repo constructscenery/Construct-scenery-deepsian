@@ -2303,6 +2303,26 @@ Run `npm run migration:run` (`1796639719115-AssetLocationList`, then `1796639719
 
 ---
 
+## 9 DEC 2026 — Fill timesheets from attendance · barcode labels
+
+Run `npm run migration:run` (`1796639719117-TimesheetAttendanceFill`). Until it runs, the server adds the four columns on start-up so timesheet saves keep working.
+
+**Fill from attendance (office presses a button — nothing is automatic)**
+- **POST** `/api/timesheets/fill-from-attendance` `{ "production_id", "week_ending_date": "<Sunday>", "preview": true }` (MD, Accountant, Coordinator; guest/HOD → 403) → **200** `{ production, week_ending_date, preview, create[], refresh[], unchanged[], skipped[] }`. Each item: `{ crew_member_id, crew_number, name, days, ot_hours, timesheet_id?, reason? }`. Nothing is written.
+- Same body with `"preview": false` → **201**, same shape; `create[].timesheet_id` filled in. Audit action `timesheets_filled_from_attendance`.
+- Creates a **draft** for each crew member with ≥1 day IN and **no timesheet** for that production/week: days + OT from attendance, sets/meals/travel blank, priced by the normal calculator. **400** if the production is pre-production / complete / archived or the date isn't a Sunday.
+- Pressing again only updates drafts that were filled from attendance **and not reviewed yet** (picks up HOD corrections). Any other timesheet is listed in `skipped` and never changed. Deactivated crew are skipped with a reason.
+- Timesheets carry `attendance_filled_at` and `attendance_reviewed_at` (null = **Filled in by HOD · Needs review**). Saving the days (**PUT** `/api/timesheets/<id>/entries`) or a CSV import over it marks it reviewed.
+- **POST** `/api/timesheets/mark-reviewed` `{ "ids": ["<timesheet id>", …] }` (1–500) → **200** `{ reviewed, ids }` (only filled, not-yet-reviewed ones count).
+- The cost report already shows attendance as draft labour; after filling, the same money moves to the draft timesheets (never counted twice).
+
+**Barcode labels (Code 128) — Assets/Plant and Ladders**
+- **GET** `/api/scan/next-code` (office roles) → `{ "code": "CS-000123" }`: highest `CS-nnnnnn` on assets **and** ladders + 1. Not reserved — the save still checks uniqueness (**409** if taken).
+- **POST** `/api/assets-plant/<id>/barcode` (office roles) → **200** `{ asset }` with the next code assigned; **409** `{ code: "HAS_BARCODE" }` if the asset already has one (existing codes are never replaced); **404** unknown asset. Audit action `asset_barcode_generated`.
+- UI: Barcode column shows a scannable image (click → label to print or download as PNG). Assets without a code show **Generate barcode**; the asset and ladder forms have a **Generate** button.
+
+---
+
 ## COMMON ERRORS REFERENCE
 
 | Error | Status | Cause |

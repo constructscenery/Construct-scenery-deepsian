@@ -107,4 +107,18 @@ export class Timesheet {
 
   @Column({ name: 'amended_at', type: 'timestamptz', nullable: true })
   amendedAt: Date | null;
+
+  /** Created / last refreshed from HOD attendance by the office ("Fill from attendance"). */
+  @Column({ name: 'attendance_filled_at', type: 'timestamptz', nullable: true })
+  attendanceFilledAt: Date | null;
+
+  @Column({ type: 'uuid', name: 'attendance_filled_by', nullable: true })
+  attendanceFilledById: string | null;
+
+  /** NULL while a filled timesheet still needs the office's review. */
+  @Column({ name: 'attendance_reviewed_at', type: 'timestamptz', nullable: true })
+  attendanceReviewedAt: Date | null;
+
+  @Column({ type: 'uuid', name: 'attendance_reviewed_by', nullable: true })
+  attendanceReviewedById: string | null;
 }

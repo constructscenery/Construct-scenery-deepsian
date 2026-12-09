@@ -670,12 +670,15 @@ const saveEntries = async (req, res) => {
          overtime_amount = $4, meal_allowance_total = $5, mileage_and_travel = $6,
          vat = $7, gross_total = $8, grand_total = $9,
          rate_multiplier = $11, applied_daily_rate = $12, applied_overtime_rate = $13, applied_sunday_rate = $14,
-         amended_at = CASE WHEN status = 'distributed' THEN NOW() ELSE amended_at END
+         amended_at = CASE WHEN status = 'distributed' THEN NOW() ELSE amended_at END,
+         -- Filled from HOD attendance: the office editing the days counts as its review
+         attendance_reviewed_by = CASE WHEN attendance_filled_at IS NOT NULL AND attendance_reviewed_at IS NULL THEN $15 ELSE attendance_reviewed_by END,
+         attendance_reviewed_at = CASE WHEN attendance_filled_at IS NOT NULL AND attendance_reviewed_at IS NULL THEN NOW() ELSE attendance_reviewed_at END
        WHERE id = $10
        RETURNING *`,
       [weeklyRate, sixthDayPayment, seventhDayPayment, overtimeAmount,
        mealAllowance, mileageAndTravel, vat, grossTotal, grandTotal, req.params.id, rateMultiplier, dailyRate, otRate,
-       sundayRateOf({ dailyRate, sundayRate })]
+       sundayRateOf({ dailyRate, sundayRate }), req.user?.id || null]
     );
 
     await client.query('COMMIT');
@@ -2238,7 +2241,10 @@ const importCSV = async (req, res) => {
                overtime_amount = $6, meal_allowance_total = $7, mileage_and_travel = $8,
                vat = $9, gross_total = $10, grand_total = $11,
                rate_multiplier = $13, applied_daily_rate = $14, applied_overtime_rate = $15, applied_sunday_rate = $16,
-               updated_at = NOW()
+               updated_at = NOW(),
+               -- a CSV import over a timesheet filled from attendance counts as the office's review
+               attendance_reviewed_by = CASE WHEN attendance_filled_at IS NOT NULL AND attendance_reviewed_at IS NULL THEN $17 ELSE attendance_reviewed_by END,
+               attendance_reviewed_at = CASE WHEN attendance_filled_at IS NOT NULL AND attendance_reviewed_at IS NULL THEN NOW() ELSE attendance_reviewed_at END
              WHERE id = $12`,
             [
               item.rank_override, item.rate_override,
@@ -2246,7 +2252,7 @@ const importCSV = async (req, res) => {
               item.overtime_amount, item.meal_allowance_total, item.mileage_and_travel,
               item.vat, item.gross_total, item.grand_total,
               timesheetId, item.rate_multiplier ?? 1, item.daily_rate ?? null, item.overtime_rate ?? null,
-              item.sunday_rate ?? null,
+              item.sunday_rate ?? null, req.user?.id || null,
             ]
           );
           await client.query('DELETE FROM timesheet_entries WHERE timesheet_id = $1', [timesheetId]);

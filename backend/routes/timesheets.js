@@ -29,6 +29,10 @@ router.post('/import/preview', csvUpload.single('csv'),       requireRole(...ALL
 router.post('/import',         csvUpload.single('csv'),       requireRole(...ALL_ROLES), ctrl.importCSV);
 
 router.post('/bulk-distribute',   requireRole(...ALL_ROLES), ctrl.bulkDistribute);
+// HOD attendance → draft timesheets, only when the office asks (Ben, 8 Dec 2026). Also in policies.json.
+const attendanceFill = require('../Controllers/timesheetAttendanceController');
+router.post('/fill-from-attendance', requireRole(...ALL_ROLES), attendanceFill.fill);
+router.post('/mark-reviewed',        requireRole(...ALL_ROLES), attendanceFill.markReviewed);
 router.post('/bulk-verify',       requireRole(...ALL_ROLES), ctrl.bulkVerifyTimesheets);  // FB-05
 router.post('/chase-invoices',    requireRole(...ALL_ROLES), ctrl.chaseInvoices);
 router.post('/verification-pack', requireRole(...ALL_ROLES), ctrl.generateVerificationPackPdf);

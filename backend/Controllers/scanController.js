@@ -1,5 +1,5 @@
 const db = require('../config/db');
-const { MAX_BARCODE, cleanBarcode } = require('../services/barcodes');
+const { MAX_BARCODE, cleanBarcode, nextGeneratedBarcode } = require('../services/barcodes');
 const { computeReminderStatus } = require('./laddersController');
 
 /**
@@ -52,4 +52,15 @@ const lookup = async (req, res) => {
   }
 };
 
-module.exports = { lookup };
+/** GET /api/scan/next-code — a free label code for a new asset/ladder form ("Generate"). Not reserved: the save checks uniqueness. */
+const nextCode = async (_req, res) => {
+  try {
+    res.set('Cache-Control', 'no-store');
+    res.json({ code: await nextGeneratedBarcode(db) });
+  } catch (err) {
+    console.error('scan next-code error:', err);
+    res.status(500).json({ error: 'Unable to generate a barcode' });
+  }
+};
+
+module.exports = { lookup, nextCode };

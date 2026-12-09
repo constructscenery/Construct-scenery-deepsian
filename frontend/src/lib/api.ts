@@ -530,6 +530,18 @@ export type Timesheet = {
   prod_name?: string;
   amended_at?: string | null;
   attendance_days?: Array<{ day: string; worked: boolean }>;
+  /** Created from HOD attendance with "Fill from attendance"; needs review while attendance_reviewed_at is null. */
+  attendance_filled_at?: string | null;
+  attendance_reviewed_at?: string | null;
+};
+
+export type AttendanceFillItem = {
+  crew_member_id: string; crew_number: string | null; name: string; days: number; ot_hours: number;
+  timesheet_id?: string; reason?: string;
+};
+export type AttendanceFillResult = {
+  production: { id: string; name: string }; week_ending_date: string; preview: boolean;
+  create: AttendanceFillItem[]; refresh: AttendanceFillItem[]; unchanged: AttendanceFillItem[]; skipped: AttendanceFillItem[];
 };
 
 export type WeeklyTimesheetDocument = {
@@ -558,6 +570,12 @@ export const timesheetsApi = {
     request<{ message: string; timesheet: Timesheet }>(`/api/timesheets/${id}/submit`, { method: 'POST' }),
   bulkDistribute: (data: { week_ending_date?: string; production_id?: string; timesheet_ids?: string[] }) =>
     request<{ message: string; results?: { sent: string[]; failed: string[]; no_email: string[] } }>('/api/timesheets/bulk-distribute', { method: 'POST', body: data }),
+  /** Draft timesheets from HOD attendance for a production/week (preview first; nothing is created until preview: false). */
+  fillFromAttendance: (data: { production_id: string; week_ending_date: string; preview: boolean }) =>
+    request<AttendanceFillResult>('/api/timesheets/fill-from-attendance', { method: 'POST', body: data }),
+  /** Clears "Filled in by HOD · Needs review". */
+  markReviewed: (ids: string[]) =>
+    request<{ reviewed: number; ids: string[] }>('/api/timesheets/mark-reviewed', { method: 'POST', body: { ids } }),
   /** FB-05 — verify many timesheets with the single-verify rules; never overrides a missing invoice */
   bulkVerify: (timesheet_ids: string[]) =>
     request<BulkVerifyResult>('/api/timesheets/bulk-verify', { method: 'POST', body: { timesheet_ids } }),
@@ -2413,6 +2431,8 @@ export type AssetLocationItem = { id: string | null; name: string; is_active: bo
 
 export const assetsPlantApi = {
   getAll: () => request<{ assets: Asset[] }>('/api/assets-plant'),
+  /** Gives an asset with no barcode the next CS-nnnnnn code (409 if it already has one). */
+  generateBarcode: (id: string) => request<{ asset: Asset }>(`/api/assets-plant/${id}/barcode`, { method: 'POST' }),
   getById: (id: string) => request<{ asset: Asset }>(`/api/assets-plant/${id}`),
   create: (data: Partial<Asset>) => request<{ message: string; asset: Asset }>('/api/assets-plant', { method: 'POST', body: data }),
   update: (id: string, data: Partial<Asset>) => request<{ message: string; asset: Asset }>(`/api/assets-plant/${id}`, { method: 'PUT', body: data }),
@@ -2511,6 +2531,8 @@ export type ScanResult = { type: 'asset'; asset: ScanAsset } | { type: 'ladder';
 export const scanApi = {
   /** Throws ApiRequestError: 404 not recognised, 409 duplicate code. */
   lookup: (code: string) => requestJson<ScanResult>(`/api/scan/${encodeURIComponent(code.trim())}`),
+  /** Next free CS-nnnnnn label code for a new asset/ladder form (checked again on save). */
+  nextCode: () => request<{ code: string }>('/api/scan/next-code', { cache: 'no-store' }),
 };
 
 // ─── Crew attendance (Addendum 7) ──────────────────────────────────────────────

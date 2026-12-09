@@ -352,6 +352,12 @@ async function start() {
       ALTER TABLE users
         ADD COLUMN IF NOT EXISTS crew_member_id    UUID REFERENCES crew_members(id) ON DELETE SET NULL,
         ADD COLUMN IF NOT EXISTS hod_production_id UUID REFERENCES productions(id)  ON DELETE SET NULL;
+      -- Fill from attendance (migration 1796639719117): saving a timesheet now writes the review columns
+      ALTER TABLE timesheets
+        ADD COLUMN IF NOT EXISTS attendance_filled_at   TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS attendance_filled_by   UUID REFERENCES users(id) ON DELETE SET NULL,
+        ADD COLUMN IF NOT EXISTS attendance_reviewed_at TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS attendance_reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL;
     `);
   } catch (err) {
     console.error('⚠️  Schema guard failed (ladders table):', err.message);

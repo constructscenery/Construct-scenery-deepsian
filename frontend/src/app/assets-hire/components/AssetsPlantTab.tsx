@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Package, Plus, Pencil, Trash2, Search, X, AlertCircle, ScanLine, MapPin, History, FolderOpen } from 'lucide-react';
-import { assetsPlantApi, Asset, Production, type AssetMovement } from '@/lib/api';
+import { assetsPlantApi, scanApi, Asset, Production, type AssetMovement } from '@/lib/api';
 import AssetImage from '@/components/assets/AssetImage';
+import { BarcodeCell } from '@/components/assets/BarcodeImage';
 import MoveAssetForm from '@/components/assets/MoveAssetForm';
 import LocationsManager from '@/components/assets/LocationsManager';
 import { AssetMovementList } from '@/components/assets/LadderForms';
@@ -128,6 +129,24 @@ export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isC
     setMake(''); setModel(''); setSerialNumber(''); setAssignmentType('location'); setDepreciationYears('');
     setBarcode(''); setLocation(''); setLastServiceDate(''); setImageFile(null); setFormError('');
     setShowModal(true);
+  };
+
+  // Barcode labels (9 Dec 2026): generate CS-nnnnnn for assets without one; never replaces an existing code.
+  const [generatingId, setGeneratingId] = useState<string | null>(null);
+  const generateFor = async (a: Asset) => {
+    setGeneratingId(a.id);
+    try {
+      const { asset } = await assetsPlantApi.generateBarcode(a.id);
+      setAssets(list => list.map(x => (x.id === a.id ? { ...x, barcode: asset.barcode } : x)));
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Could not generate a barcode');
+    } finally {
+      setGeneratingId(null);
+    }
+  };
+  const fillNewCode = async () => {
+    try { setBarcode((await scanApi.nextCode()).code); }
+    catch (err) { setFormError(err instanceof Error ? err.message : 'Could not generate a barcode'); }
   };
 
   const openEditModal = (a: Asset) => {
@@ -319,7 +338,16 @@ export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isC
                       <div className="text-xs text-slate-400 mt-1">{[a.category, [a.make, a.model].filter(Boolean).join(' ')].filter(Boolean).join(' · ') || '—'}</div>
                     </td>
                     <td className="px-4 py-3"><AssetImage assetId={a.id} hasImage={a.has_image} /></td>
-                    <td className="px-4 py-3 font-mono text-slate-800">{a.barcode || <span className="text-slate-400 font-sans">—</span>}</td>
+                    <td className="px-4 py-3">
+                      {a.barcode
+                        ? <BarcodeCell value={a.barcode} title={a.name} />
+                        : isCoordinatorOrMD
+                          ? <button type="button" onClick={() => generateFor(a)} disabled={generatingId === a.id}
+                              className="text-xs text-blue-600 hover:underline disabled:opacity-60" aria-label={`Generate barcode for ${a.name}`}>
+                              {generatingId === a.id ? 'Generating…' : 'Generate barcode'}
+                            </button>
+                          : <span className="text-slate-400">—</span>}
+                    </td>
                     <td className="px-4 py-3 text-slate-800">
                       {a.location ? <span className="inline-flex items-center gap-1"><MapPin size={12} className="text-slate-400" />{a.location}</span> : <span className="text-slate-400">Not recorded</span>}
                     </td>
@@ -413,15 +441,21 @@ export default function AssetsPlantTab({ isCoordinatorOrMD, productions }: { isC
                 </div>
 
                 <div>
-                  <label className="block text-slate-700 font-semibold mb-1">Barcode</label>
-                  <input
-                    type="text"
-                    maxLength={100}
-                    placeholder="Scan or type the label"
-                    value={barcode}
-                    onChange={e => setBarcode(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 font-mono focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
+                  <label htmlFor="asset-barcode" className="block text-slate-700 font-semibold mb-1">Barcode</label>
+                  <div className="flex gap-2">
+                    <input
+                      id="asset-barcode"
+                      type="text"
+                      maxLength={100}
+                      placeholder="Scan or type the label"
+                      value={barcode}
+                      onChange={e => setBarcode(e.target.value)}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 font-mono focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                    {!barcode.trim() && (
+                      <button type="button" onClick={fillNewCode} className="shrink-0 px-3 py-2 text-xs font-semibold text-blue-700 border border-blue-200 rounded-lg hover:bg-blue-50">Generate</button>
+                    )}
+                  </div>
                 </div>
 
                 <div>
