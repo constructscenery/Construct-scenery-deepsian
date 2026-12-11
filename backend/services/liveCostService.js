@@ -247,6 +247,8 @@ const buildProductionPL = async (db, productions) => {
       draft_timesheets:   l.draft_count || 0,
       materials_charged:  materialsCharged,
       materials_po:       materialsPo,
+      po_count:           num(po.po_count),
+      po_total_all:       num(po.po_total),
       materials_po_approved: num(po.po_approved),
       materials_hire:     materialsHire,
       management_costs:   r2(num(l.labour_management) + num(po.po_management)),

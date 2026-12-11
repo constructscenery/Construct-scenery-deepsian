@@ -2162,7 +2162,7 @@ export type ProductionPLItem = {
   labour_charged: number; labour_booked: number; labour_unbooked: number; draft_timesheets: number;
   /** draft labour from HOD attendance not yet on a timesheet (included in labour_unbooked) */
   labour_attendance?: number;
-  materials_charged: number; materials_po: number; materials_po_approved: number; materials_hire: number;
+  materials_charged: number; materials_po: number; materials_po_approved: number; materials_hire: number; po_count?: number; po_total_all?: number;
   management_costs: number;
   profit_loss: number | null; profit_pct: number | null;
 };
@@ -3362,4 +3362,18 @@ export const productionHistoryApi = {
     request<ProductionHistoryWeekDetail>(`/api/productions/${productionId}/history/weeks/${weekEnding}`, { cache: 'no-store' }),
   setCosts: (productionId: string) =>
     request<{ rows: ProductionSetCostRow[]; totals: { labour: number; materials: number; total: number } }>(`/api/productions/${productionId}/set-costs`, { cache: 'no-store' }),
+};
+
+export type DailyControlNumbers = {
+ headcount:number; crew_days:number; ot_hours:number; provisional_labour:number; verified_labour:number; labour:number;
+ po_pending:number; po_approved:number; po_total:number; recorded:number; unrecorded:number; unpriced:number; duplicate:number;
+};
+export type DailyControlRoomResponse = {
+ from:string; to:string; today:string; generated_at:string; vat_basis:'ex_vat'; basis:string; totals:DailyControlNumbers;
+ productions:(DailyControlNumbers & {id:string;name:string;trade_headcounts?:{trade:string;headcount:number}[]})[];
+ departments:(DailyControlNumbers & {id:string;name:string})[];
+ days:(DailyControlNumbers & {date:string})[];
+};
+export const dailyControlRoomApi = {
+ get:(from:string,to:string)=>request<DailyControlRoomResponse>('/api/dashboard/daily-control-room?'+new URLSearchParams({from,to}),{cache:'no-store'}),
 };
