@@ -42,7 +42,7 @@ const ran = re => dbMock.queries.find(q => re.test(q.sql));
 beforeEach(() => dbMock.reset());
 afterEach(() => dbMock.query.mockImplementation(originalQuery));
 
-describe.each(['md', 'accountant', 'coordinator', 'guest'])('sales read access: %s', role => {
+describe.each(['md', 'accountant', 'coordinator'])('sales read access: %s', role => {
   test('lists invoices', async () => {
     routeSql([[/FROM inv/, [invoice()]]]);
     const res = await request(app).get('/api/sales/invoices').set(authHeader(role));
@@ -57,6 +57,13 @@ describe.each(['md', 'accountant', 'coordinator', 'guest'])('sales read access: 
   });
 });
 
+describe('guest cannot access sales under the existing role allowlist', () => {
+  test.each(['/api/sales/invoices', '/api/sales/summary', '/api/sales/invoices/export', `/api/sales/invoices/${INV_ID}`, `/api/sales/invoices/${INV_ID}/notes`, '/api/sales/unallocated-reminder'])('denies %s without querying sales data', async path => {
+    const res = await request(app).get(path).set(authHeader('guest'));
+    expect(res.status).toBe(403);
+    expect(ran(/FROM inv\b|FROM xero_invoices\b/)).toBeUndefined();
+  });
+});
 describe('invoice list', () => {
   test('only shows authorised and paid Xero invoices, with derived status', async () => {
     routeSql([[/FROM inv/, []]]);
@@ -212,9 +219,9 @@ describe("What's Owed summary", () => {
 });
 
 describe('invoice comments', () => {
-  test('says comments are unavailable when Xero is not connected', async () => {
+  test.each(['md', 'accountant', 'coordinator'])('says comments are unavailable when Xero is not connected (%s)', async role => {
     routeSql([[/SELECT xero_invoice_id FROM inv/, [{ xero_invoice_id: 'xero-abc' }]]]);
-    const res = await request(app).get(`/api/sales/invoices/${INV_ID}/notes`).set(authHeader('guest'));
+    const res = await request(app).get(`/api/sales/invoices/${INV_ID}/notes`).set(authHeader(role));
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ available: false, notes: [] });
   });
