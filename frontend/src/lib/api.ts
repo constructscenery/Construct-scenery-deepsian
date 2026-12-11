@@ -3377,3 +3377,7 @@ export type DailyControlRoomResponse = {
 export const dailyControlRoomApi = {
  get:(from:string,to:string)=>request<DailyControlRoomResponse>('/api/dashboard/daily-control-room?'+new URLSearchParams({from,to}),{cache:'no-store'}),
 };
+
+export type FinancialHealthFinding={rule:string;production_id:string|null;production_name:string;scope:'open'|'historical'|'unallocated';count:number;net:string|null};
+export type FinancialHealthReport={checked_at:string;rules:string[];findings:FinancialHealthFinding[]};
+export const financialHealthApi={get:()=>request<FinancialHealthReport>('/api/dashboard/financial-health',{cache:'no-store'})};
