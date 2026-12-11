@@ -4,7 +4,7 @@ const MANIFEST = `WITH c AS (${CANDIDATES}) SELECT count(*)::int AS n,coalesce(s
 md5(string_agg(jsonb_build_array(id,production_id,po_number,date_of_po,net_amount,vat,gross_amount,set_code,account_code,supplier_name,paid_from)::text,E'\\n' ORDER BY id)) AS fingerprint,
 count(*) FILTER(WHERE net_amount IS NULL OR vat IS NULL OR gross_amount IS NULL OR net_amount<0 OR vat<0 OR gross_amount<0 OR net_amount+vat<>gross_amount OR date_of_po IS NULL)::int AS bad_amount,
 count(*) FILTER(WHERE EXISTS(SELECT 1 FROM cost_report_entries e WHERE e.source_id=c.id AND e.source_type='purchase_order'))::int AS prior_booking,
-count(*) FILTER(WHERE EXISTS(SELECT 1 FROM cost_report_entries e WHERE e.production_id=c.production_id AND e.deleted_at IS NULL AND e.entry_type='supplier' AND (e.po_number=c.po_number OR (e.date=c.date_of_po AND e.net_amount=c.net_amount AND lower(trim(e.supplier_name))=lower(trim(c.supplier_name)))))::int AS possible_match,
+count(*) FILTER(WHERE EXISTS(SELECT 1 FROM cost_report_entries e WHERE e.production_id=c.production_id AND e.deleted_at IS NULL AND e.entry_type='supplier' AND (e.po_number=c.po_number OR (e.date=c.date_of_po AND e.net_amount=c.net_amount AND lower(trim(e.supplier_name))=lower(trim(c.supplier_name))))))::int AS possible_match,
 count(*) FILTER(WHERE EXISTS(SELECT 1 FROM cost_report_po_billing b WHERE b.source_id=c.id))::int AS billing_link
 FROM c`;
 const INSERT = `WITH c AS (${CANDIDATES}) INSERT INTO cost_report_entries (production_id,entry_type,source_id,source_type,set_code,account_code,date,net_amount,vat,gross_amount,supplier_name,po_number,payment_method)
