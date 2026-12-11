@@ -6,6 +6,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useUIPreferences } from '@/contexts/UIPreferencesContext';
 import SettingsModal from '@/components/SettingsModal';
 import SyncModal from '@/components/SyncModal';
+import QuickNavigation from '@/components/QuickNavigation';
 
 interface TopBarProps {
   title: string;
@@ -60,6 +61,7 @@ export default function TopBar({ title, subtitle }: TopBarProps) {
           {subtitle && <p className="hidden sm:block text-slate-500 text-xs truncate">{subtitle}</p>}
         </div>
 
+        <QuickNavigation />
         {/* Sync Button (visible on mobile and desktop for non-guests) */}
         {!isGuest && (
           <button

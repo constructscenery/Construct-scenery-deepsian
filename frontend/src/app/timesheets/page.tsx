@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef, useMemo, Fragment } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, Fragment } from 'react';
+import { createRequestFence, pendingTimesheet, rowsMatchWeek } from '@/lib/workflowIntegrity';
 import { useRouter, useSearchParams, usePathname } from 'next/navigation';
 import TopBar from '@/components/TopBar';
 import Link from 'next/link';
@@ -879,9 +880,14 @@ export default function TimesheetsPage() {
   const [selectedProd, setSelectedProd] = useState<string>(urlProductionId);
 
   // Timesheets
-  const [sheets, setSheets]   = useState<Timesheet[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError]     = useState('');
+  const [rawSheets, setSheets]   = useState<Timesheet[]>([]);
+  const [requestLoading, setLoading] = useState(false);
+  const [rawError, setError]     = useState('');
+  const [requestedScope, setRequestedScope] = useState<string | null>(null);
+  const [loadedScope, setLoadedScope] = useState<string | null>(null);
+  const emptySheets = useRef<Timesheet[]>([]).current;
+  const sheetsFence = useRef(createRequestFence()).current;
+  const docsFence = useRef(createRequestFence()).current;
 
   // Action states
   const [verifying, setVerifying]   = useState<string | null>(null);
@@ -906,7 +912,7 @@ export default function TimesheetsPage() {
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
 
   // Filter state (client-side, applied to the fetched week's data)
-  const [statusFilter, setStatusFilter] = useState<TimesheetStatus | 'all'>('all');
+  const [statusFilter, setStatusFilter] = useState<TimesheetStatus | 'all' | 'pending'>(searchParams.get('status') === 'pending' ? 'pending' : 'all');
   const [invoiceFilter, setInvoiceFilter] = useState<'all' | 'yes' | 'no'>('all');
   const [tradeFilter, setTradeFilter] = useState('');
   const [crewSearch, setCrewSearch]   = useState('');
@@ -918,8 +924,11 @@ export default function TimesheetsPage() {
   const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [showSendChecklistModal, setShowSendChecklistModal] = useState(false);
   const [showPayeReport, setShowPayeReport] = useState(false);
-  const [weeklyDocs, setWeeklyDocs] = useState<WeeklyTimesheetDocument[]>([]);
-  const [weeklyDocsLoading, setWeeklyDocsLoading] = useState(false);
+  const [rawWeeklyDocs, setWeeklyDocs] = useState<WeeklyTimesheetDocument[]>([]);
+  const [docsRequestLoading, setWeeklyDocsLoading] = useState(false);
+  const [docsLoadedScope, setDocsLoadedScope] = useState<string | null>(null);
+  const [docsFailedScope, setDocsFailedScope] = useState<string | null>(null);
+  const emptyDocs = useRef<WeeklyTimesheetDocument[]>([]).current;
   const [sendingId, setSendingId]   = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [openActionsMenu, setOpenActionsMenu] = useState<{
@@ -986,19 +995,33 @@ export default function TimesheetsPage() {
   }, [productions, selectedProd, urlProductionId]);
 
   const weekEndingISO = toISODate(weekEnding);
+  const requestScope = JSON.stringify([user?.id, selectedProd, weekEndingISO]);
+  const error = requestedScope === requestScope ? rawError : '';
+  const sheets = loadedScope === requestScope && !error ? rawSheets : emptySheets;
+  const loading = !!selectedProd && (requestedScope !== requestScope || requestLoading);
+  const weeklyDocs = docsLoadedScope === requestScope ? rawWeeklyDocs : emptyDocs;
+  const weeklyDocsLoading = !!selectedProd && (docsRequestLoading || (docsLoadedScope !== requestScope && docsFailedScope !== requestScope));
+  useLayoutEffect(() => {
+    sheetsFence.enter(requestScope); docsFence.enter(requestScope);
+    return () => { sheetsFence.leave(); docsFence.leave(); };
+  }, [requestScope, sheetsFence, docsFence]);
 
   const setContextUrl = useCallback((nextWeekEndingISO: string, nextProductionId: string) => {
     const params = new URLSearchParams();
     if (nextWeekEndingISO) params.set('week_ending_date', nextWeekEndingISO);
     if (nextProductionId) params.set('production_id', nextProductionId);
+    if (statusFilter === 'pending') params.set('status', 'pending');
     const qs = params.toString();
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
-  }, [pathname, router]);
+  }, [pathname, router, statusFilter]);
 
   // quiet = refresh after an action (upload, status change…): keep the table on screen so the page
   // doesn't collapse to the skeleton and jump back to the top.
   const loadSheets = useCallback(async (quiet = false) => {
     if (!selectedProd) return;
+    const isCurrent = sheetsFence.begin(requestScope);
+    if (!isCurrent) return;
+    setRequestedScope(requestScope);
     if (!quiet) setLoading(true);
     setError('');
     try {
@@ -1006,31 +1029,39 @@ export default function TimesheetsPage() {
         production_id:    selectedProd,
         week_ending_date: weekEndingISO,
       });
-      setSheets(data);
+      if (!isCurrent()) return;
+      if (!rowsMatchWeek(data, selectedProd, weekEndingISO)) throw new Error('Timesheet response did not match the selected production and week. Please retry.');
+      setSheets(data); setLoadedScope(requestScope);
     } catch (err: unknown) {
+      if (!isCurrent()) return;
+      setSheets([]); setLoadedScope(null); setSelectedIds(new Set());
       setError(err instanceof Error ? err.message : 'Failed to load timesheets');
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }, [selectedProd, weekEndingISO]);
+  }, [selectedProd, weekEndingISO, requestScope, sheetsFence]);
 
   useEffect(() => { loadSheets(); }, [loadSheets]);
 
   const loadWeeklyDocs = useCallback(async () => {
     if (!selectedProd) return;
-    setWeeklyDocsLoading(true);
+    const isCurrent = docsFence.begin(requestScope);
+    if (!isCurrent) return;
+    setDocsFailedScope(null); setWeeklyDocsLoading(true);
     try {
       const data = await timesheetsApi.getWeeklyDocuments({
         production_id: selectedProd,
         week_ending_date: weekEndingISO,
       });
-      setWeeklyDocs(data);
+      if (!isCurrent()) return;
+      if (!rowsMatchWeek(data, selectedProd, weekEndingISO)) throw new Error('Document response scope mismatch');
+      setWeeklyDocs(data); setDocsLoadedScope(requestScope);
     } catch {
-      // silently ignore
+      if (isCurrent()) { setWeeklyDocs([]); setDocsLoadedScope(null); setDocsFailedScope(requestScope); }
     } finally {
-      setWeeklyDocsLoading(false);
+      if (isCurrent()) setWeeklyDocsLoading(false);
     }
-  }, [selectedProd, weekEndingISO]);
+  }, [selectedProd, weekEndingISO, requestScope, docsFence]);
 
   useEffect(() => { loadWeeklyDocs(); }, [loadWeeklyDocs]);
 
@@ -1054,7 +1085,7 @@ export default function TimesheetsPage() {
 
   // Client-side filtered view
   const filteredSheets = sheets.filter(s => {
-    if (statusFilter !== 'all' && s.status !== statusFilter) return false;
+    if (statusFilter === 'pending' ? !pendingTimesheet(s.status) : statusFilter !== 'all' && s.status !== statusFilter) return false;
     if (invoiceFilter === 'yes' && !hasInvoice(s)) return false;
     if (invoiceFilter === 'no' && hasInvoice(s)) return false;
     if (tradeFilter && s.crew_trade !== tradeFilter) return false;
@@ -1139,10 +1170,10 @@ export default function TimesheetsPage() {
   });
   const sheetsPager = usePagedList(sortedSheets, 'timesheets');
 
-  // Reset selection on week or production change
-  useEffect(() => {
+  // Never retain selected records when changing production, week or status view.
+  useLayoutEffect(() => {
     setSelectedIds(new Set());
-  }, [selectedProd, weekEndingISO]);
+  }, [requestScope, statusFilter]);
 
   const draftCount = useMemo(() => {
     return sheets.filter(s => s.status === 'draft' || s.status === 'submitted').length;
@@ -1772,7 +1803,7 @@ export default function TimesheetsPage() {
               </button>
               <button
                 onClick={handleBulkVerify}
-                disabled={bulkVerifying || selectedIds.size === 0}
+                disabled={loading || !!error || bulkVerifying || selectedIds.size === 0}
                 className="flex items-center gap-2 text-green-700 text-sm border border-green-200 bg-white rounded-lg px-3 py-2 hover:bg-green-50 shadow-sm disabled:opacity-60 transition-colors font-medium"
                 title={selectedIds.size > 0 ? `Verify ${selectedIds.size} selected timesheet(s)` : 'Tick timesheets to verify them in one go'}
               >
@@ -1781,7 +1812,7 @@ export default function TimesheetsPage() {
               </button>
               <button
                 onClick={handleBulkSend}
-                disabled={bulkSending || !selectedProd || (selectedIds.size === 0 && draftCount === 0)}
+                disabled={loading || !!error || bulkSending || !selectedProd || (selectedIds.size === 0 && draftCount === 0)}
                 className="flex items-center gap-2 bg-blue-600 text-white text-sm rounded-lg px-3 py-2 hover:bg-blue-700 shadow-sm disabled:opacity-60 transition-colors font-normal"
                 title={
                   selectedIds.size > 0
@@ -1810,13 +1841,13 @@ export default function TimesheetsPage() {
         {/* Stats row */}
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
           {[
-            { label: 'Crew on Sheet',      value: loading ? null : crewOnSheet,                   sub: selectedProdName || 'this production' },
-            { label: 'Invoices Received',  value: loading ? null : `${invoicesReceived} / ${crewOnSheet}`, sub: `${crewOnSheet - invoicesReceived} outstanding` },
-            { label: 'Total Net',          value: loading ? null : `£${totalNet.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, sub: 'non-draft timesheets' },
-            { label: 'Draft Total',        value: loading ? null : `£${totalDraft.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, sub: `${draftSheets.length} draft timesheet${draftSheets.length === 1 ? '' : 's'} · not yet sent` },
+            { label: 'Crew on Sheet',      value: loading ? null : error || !selectedProd ? '—' : crewOnSheet,                   sub: selectedProdName || 'this production' },
+            { label: 'Invoices Received',  value: loading ? null : error || !selectedProd ? '—' : `${invoicesReceived} / ${crewOnSheet}`, sub: `${crewOnSheet - invoicesReceived} outstanding` },
+            { label: 'Total Net',          value: loading ? null : error || !selectedProd ? '—' : `£${totalNet.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, sub: 'non-draft timesheets' },
+            { label: 'Draft Total',        value: loading ? null : error || !selectedProd ? '—' : `£${totalDraft.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, sub: `${draftSheets.length} draft timesheet${draftSheets.length === 1 ? '' : 's'} · not yet sent` },
             {
               label: 'Paper Hard Copies',
-              value: loading || weeklyDocsLoading ? null : `${weeklyDocs.length} PDF${weeklyDocs.length === 1 ? '' : 's'}`,
+              value: loading || weeklyDocsLoading ? null : docsFailedScope === requestScope || !selectedProd ? '—' : `${weeklyDocs.length} PDF${weeklyDocs.length === 1 ? '' : 's'}`,
               sub: weeklyDocs.length > 0 ? 'Click to view / manage' : 'Click to upload PDF',
               onClick: () => setShowHardCopiesModal(true),
             },
@@ -1882,15 +1913,15 @@ export default function TimesheetsPage() {
             <div className="flex flex-wrap items-center gap-2">
               {/* Status tabs */}
               <div className="flex items-center gap-1 bg-slate-100 rounded-lg p-0.5">
-                {(['all', ...(canAct ? ['draft'] : []), 'distributed', 'amendment_requested', 'finalised'] as const).map(s => (
+                {(['all', 'pending', ...(canAct ? ['draft'] : []), 'distributed', 'amendment_requested', 'finalised'] as const).map(s => (
                   <button
                     key={s}
-                    onClick={() => setStatusFilter(s as TimesheetStatus | 'all')}
+                    onClick={() => setStatusFilter(s as TimesheetStatus | 'all' | 'pending')}
                     className={`text-sm px-3 py-1.5 rounded-md font-normal transition-colors capitalize ${
                       statusFilter === s ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'
                     }`}
                   >
-                    {s === 'all' ? 'All' : s === 'amendment_requested' ? 'Amendment' : s.charAt(0).toUpperCase() + s.slice(1)}
+                    {s === 'all' ? 'All' : s === 'pending' ? 'Pending approval' : s === 'amendment_requested' ? 'Amendment' : s.charAt(0).toUpperCase() + s.slice(1)}
                   </button>
                 ))}
               </div>
@@ -2055,6 +2086,8 @@ export default function TimesheetsPage() {
                       ))}
                     </tr>
                   ))
+                ) : error ? (
+                  <tr><td colSpan={canAct ? 20 : 18} className="px-5 py-8 text-center text-sm text-red-700">Timesheet data unavailable. <button type="button" onClick={()=>loadSheets()} className="underline">Retry</button></td></tr>
                 ) : sortedSheets.length === 0 ? (
                   sheets.length === 0 ? (
                     <EmptyStateRow
