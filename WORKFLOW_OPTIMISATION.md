@@ -1,0 +1,7 @@
+# TheOffice Workflow Optimisation — batch 1
+Owner approved a separate low-risk workflow release, 11 December 2026.
+- MD quick navigation: top-bar search or Ctrl/Cmd+K; favourites and recent modules stored per user/browser, only canonical module paths, no records or credentials. Uses native dialog.
+- Dashboard exception links open pending PO tab and pending timesheet status. PO scope remains existing current/completed tabs; timesheet pending applies only to the selected production and week (not the company-wide counter).
+- Per-job links open the production, timesheet, purchase order filter and cost report. No financial calculation, approval behaviour, data writes, role policy or schema changes.
+- Existing theme/sidebars retained. Existing refresh timestamps and timesheet selection already present.
+Before merge: check frontend typecheck and build, inspect Vercel preview; verify on real desktop/mobile with an MD session, pending tabs across scopes, favourite persistence and keyboard focus. No real approvals or writes for testing. Further shared production context, general filter persistence and dirty-form protection need per-module review to avoid stale financial context or blocking saves.

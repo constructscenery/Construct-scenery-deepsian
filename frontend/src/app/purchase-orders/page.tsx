@@ -451,6 +451,16 @@ export default function PurchaseOrdersPage() {
     attachment_status: '',
   });
 
+  // Explicit dashboard links select a filter without changing saved business records.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('status') === 'pending') { setStatusFilter('pending'); setPage(1); }
+    const id = params.get('production_id');
+    if (id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+      setPoFilters(prev => ({...prev, production_id:id})); setShowFilters(true); setPage(1);
+    }
+  }, []);
+
   const activeFilterCount = Object.values(poFilters).filter((v) => v !== '').length;
 
   const [showNewModal, setShowNewModal] = useState(false);

@@ -21,7 +21,7 @@ const ALL_ROLES: UserRole[] = [
   'guest',
 ];
 
-const NAV_GROUPS = [
+export const NAV_GROUPS = [
   {
     key: 'operations',
     label: 'Operations',

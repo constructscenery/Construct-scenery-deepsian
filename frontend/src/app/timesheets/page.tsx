@@ -906,7 +906,7 @@ export default function TimesheetsPage() {
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
 
   // Filter state (client-side, applied to the fetched week's data)
-  const [statusFilter, setStatusFilter] = useState<TimesheetStatus | 'all'>('all');
+  const [statusFilter, setStatusFilter] = useState<TimesheetStatus | 'all' | 'pending'>(searchParams.get('status') === 'pending' ? 'pending' : 'all');
   const [invoiceFilter, setInvoiceFilter] = useState<'all' | 'yes' | 'no'>('all');
   const [tradeFilter, setTradeFilter] = useState('');
   const [crewSearch, setCrewSearch]   = useState('');
@@ -1054,7 +1054,7 @@ export default function TimesheetsPage() {
 
   // Client-side filtered view
   const filteredSheets = sheets.filter(s => {
-    if (statusFilter !== 'all' && s.status !== statusFilter) return false;
+    if (statusFilter === 'pending' ? !['distributed','amendment_requested'].includes(s.status) : statusFilter !== 'all' && s.status !== statusFilter) return false;
     if (invoiceFilter === 'yes' && !hasInvoice(s)) return false;
     if (invoiceFilter === 'no' && hasInvoice(s)) return false;
     if (tradeFilter && s.crew_trade !== tradeFilter) return false;
@@ -1882,15 +1882,15 @@ export default function TimesheetsPage() {
             <div className="flex flex-wrap items-center gap-2">
               {/* Status tabs */}
               <div className="flex items-center gap-1 bg-slate-100 rounded-lg p-0.5">
-                {(['all', ...(canAct ? ['draft'] : []), 'distributed', 'amendment_requested', 'finalised'] as const).map(s => (
+                {(['all', 'pending', ...(canAct ? ['draft'] : []), 'distributed', 'amendment_requested', 'finalised'] as const).map(s => (
                   <button
                     key={s}
-                    onClick={() => setStatusFilter(s as TimesheetStatus | 'all')}
+                    onClick={() => setStatusFilter(s as TimesheetStatus | 'all' | 'pending')}
                     className={`text-sm px-3 py-1.5 rounded-md font-normal transition-colors capitalize ${
                       statusFilter === s ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'
                     }`}
                   >
-                    {s === 'all' ? 'All' : s === 'amendment_requested' ? 'Amendment' : s.charAt(0).toUpperCase() + s.slice(1)}
+                    {s === 'all' ? 'All' : s === 'pending' ? 'Pending approval' : s === 'amendment_requested' ? 'Amendment' : s.charAt(0).toUpperCase() + s.slice(1)}
                   </button>
                 ))}
               </div>
