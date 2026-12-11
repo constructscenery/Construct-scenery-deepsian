@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import TopBar from '@/components/TopBar';
+import FinancialHealthMonitor from '@/components/dashboard/FinancialHealthMonitor';
 import ProductionPLCard from '@/components/dashboard/ProductionPLCard';
 import ProductionSnapshots from '@/components/dashboard/ProductionSnapshots';
 import ContactCardShare from '@/components/dashboard/ContactCardShare';
@@ -155,6 +156,7 @@ export default function MDDashboard() {
         {isMD && <>
           <ProductionSnapshots refreshKey={refreshTick}/>
           <ManagementActions data={data} variance={variance}/>
+          <FinancialHealthMonitor refreshKey={refreshTick}/>
           <h2 className="text-base font-semibold text-slate-700 border-t border-slate-200 pt-4">Weekly and detailed reporting</h2>
         </>}
 

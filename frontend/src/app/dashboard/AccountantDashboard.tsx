@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import TopBar from '@/components/TopBar';
+import FinancialHealthMonitor from '@/components/dashboard/FinancialHealthMonitor';
 import {
   ClipboardList, CheckCircle2, Clock, AlertCircle,
   FileText, TrendingDown, ArrowUpRight, Loader2, Banknote,
@@ -100,6 +101,7 @@ export default function AccountantDashboard() {
       <main className="flex-1 p-4 md:p-6 space-y-4 md:space-y-6">
 
         {/* Timesheet Status Cards */}
+        <FinancialHealthMonitor />
         <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
           {statCards.map(({ label, value, subtext, color, icon: Icon }) => (
             <div key={label} className="bg-white rounded-xl border border-slate-200 p-5 flex items-start gap-4 shadow-sm">

@@ -23,4 +23,6 @@ router.get('/workforce-comparison', requireRole('managing_director'), require('.
 
 router.get('/daily-control-room', requireRole('managing_director'), require('../services/dailyControlRoom').getDailyControlRoom);
 
+router.get('/financial-health', requireRole('managing_director','construction_accountant'), require('../services/financialHealth').getFinancialHealth);
+
 module.exports = router;
