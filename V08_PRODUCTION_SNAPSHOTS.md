@@ -1,0 +1,10 @@
+# Production-first dashboard
+Each production has one combined workforce and finance card. Date selector applies only to daily workforce; financial values are current cumulative P&L. Existing data flows: attendance and finalised timesheets → daily evidence → production/trade distinct worked crew; rate cards → priced labour; P&L service → current budget, labour, materials, hire and management; live PO statuses → order count/value. No new entry fields. Total POs includes management orders, and job PO portion is included in costs to date, never deducted again. Missing data shown as unknown; no real historical close claim. Existing weekly detailed reporting retained below. Pending CI and real isolated PostgreSQL acceptance including cost report reconciliation.
+
+Period views: Today, Yesterday, current Monday–Sunday week to date, calendar month to date, or chosen day. Trade counts are distinct people within the period; crew-days shown for longer views. Period labour and POs shown separately from current cumulative budget/costs. No historical cumulative snapshot implied. Minimal typography-first cards, no combined company totals in primary view.
+
+Interaction: production overview defaults to collapsed job headers; a single selected job expands its workforce, current budget and period activity. Selecting another closes the previous job, selecting the same closes it. Period changes and background refresh preserve selection. Production and cost report links retained within expanded details. Keyboard-operable buttons and expanded state.
+
+Expanded workforce metrics include Riggers and Stags (canonical crew trade Stagehands), using the existing per-production trade headcounts; no additional data entry. Total crew includes other trades.
+
+Dashboard Add job opens the existing production creation modal, with return to dashboard after create/cancel. New jobs use existing status, contract, audit and budget flow; active/pre-production jobs appear automatically. No duplicate dashboard records or separate data entry. Removed job status subtitle from collapsed headers.

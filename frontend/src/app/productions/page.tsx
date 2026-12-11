@@ -412,6 +412,7 @@ export default function ProductionsPage() {
   const [activeTab, setActiveTab]         = useState<ProductionTab>('active');
   const [showArchived, setShowArchived]   = useState(false);
   const [showModal, setShowModal]         = useState(false);
+  const [fromDashboard,setFromDashboard] = useState(false);
 
   // Archive flow state
   const [archivePreview, setArchivePreview]   = useState<ArchivePreview | null>(null);
@@ -450,6 +451,13 @@ export default function ProductionsPage() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!user || !canEdit) return;
+    if (new URLSearchParams(window.location.search).get('new') === '1') {
+      setFromDashboard(true);
+      setShowModal(true);
+    }
+  }, [user?.id, canEdit]);
 
   const openArchiveModal = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
@@ -572,8 +580,8 @@ export default function ProductionsPage() {
     <>
       {showModal && canEdit && (
         <NewProductionModal
-          onClose={() => setShowModal(false)}
-          onCreated={() => { setShowModal(false); load(); }}
+          onClose={() => { setShowModal(false); if(fromDashboard) router.replace('/dashboard'); }}
+          onCreated={() => { setShowModal(false); if(fromDashboard) router.replace('/dashboard'); else load(); }}
         />
       )}
 

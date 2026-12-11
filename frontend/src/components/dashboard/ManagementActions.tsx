@@ -16,7 +16,7 @@ export default function ManagementActions({ data, variance }: { data: DashboardD
     if (data.pending_approvals.timesheets) items.push({ key: 'ts', label: 'Timesheets awaiting approval', detail: String(data.pending_approvals.timesheets), href: '/timesheets' });
     for (const p of data.production_pipeline) {
       if (p.days_remaining !== null && p.days_remaining <= 14) {
-        items.push({ key: `end-${p.id}`, label: p.name, detail: p.days_remaining < 0 ? 'End date passed' : `${p.days_remaining} days to end date`, href: '/productions' });
+        items.push({ key: `end-${p.id}`, label: p.name, detail: p.days_remaining < 0 ? 'End date passed' : `${p.days_remaining} days to end date`, href: '/productions/'+p.id });
       }
     }
   }
@@ -32,9 +32,9 @@ export default function ManagementActions({ data, variance }: { data: DashboardD
       </div>
       {(!data || !variance) && <p className="px-5 py-3 text-xs text-amber-700">Some feeds are unavailable or still loading; this list may be incomplete.</p>}
       {items.map(i => (
-        <Link key={i.key} href={i.href} className="flex justify-between gap-3 px-5 py-4 border-b border-slate-100 hover:bg-slate-50">
-          <span className="font-medium text-sm text-slate-800">{i.label}</span>
-          <span className="text-xs text-slate-500 text-right">{i.detail} →</span>
+        <Link key={i.key} href={i.href} className="flex items-center justify-between gap-3 min-h-12 px-4 md:px-5 py-3 border-b border-slate-100 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#69466F]">
+          <span className="font-semibold text-sm text-[#69466F]">{i.label}</span>
+          <span className="text-xs text-slate-700 text-right shrink-0">{/^\d+$/.test(i.detail)?<span className="rounded-md bg-amber-50 px-2 py-1 font-bold text-amber-900 tabular-nums">{i.detail}</span>:<span className="max-w-28 block whitespace-normal">{i.detail}</span>} <span aria-hidden="true">↗</span></span>
         </Link>
       ))}
       {data && variance && !items.length && <p className="p-5 text-sm text-slate-500">No exceptions reported.</p>}
