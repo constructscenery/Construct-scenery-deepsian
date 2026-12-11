@@ -49,6 +49,7 @@ import {
 } from 'lucide-react';
 import { EmptyStateRow } from '@/components/EmptyState';
 import SetCodeSelect from '@/components/SetCodeSelect';
+import PORecodeModal from '@/components/PORecodeModal';
 import AutoGrowTextarea from '@/components/AutoGrowTextarea';
 import { printPdfBlob } from '@/lib/printPdf';
 import AttachedDocuments from '@/components/AttachedDocuments';
@@ -145,6 +146,7 @@ const PO_HISTORY_LABEL: Record<string, string> = {
   po_invoice_received: 'Submitted (invoice attached)',
   po_approved: 'Approved',
   po_reverted_to_draft: 'Reverted to draft',
+  po_recoded: 'Production recoded',
   po_voided: 'Voided',
   po_unvoided: 'Un-voided (restored to draft)',
   po_archived: 'Archived',
@@ -537,6 +539,7 @@ export default function PurchaseOrdersPage() {
   const [submitConfirmProFormaFile, setSubmitConfirmProFormaFile] = useState<File | null>(null);
   const [submitConfirmDocType, setSubmitConfirmDocType] = useState<'pro_forma' | 'invoice'>('pro_forma');
 
+  const [recodePO, setRecodePO] = useState<PurchaseOrder | null>(null);
   const [editPO, setEditPO] = useState<PurchaseOrder | null>(null);
   const [editForm, setEditForm] = useState<NewPOForm>(EMPTY_FORM);
   const [editError, setEditError] = useState('');
@@ -2221,6 +2224,9 @@ export default function PurchaseOrdersPage() {
                                     (isAccountant && (po.status === 'submitted' || po.status === 'invoice_received')) ||
                                     ((isCoordinator || isAccountant) && po.status !== 'voided')) && (
                                       <div className="py-0.5">
+                                        {(role==='managing_director'||role==='construction_accountant') && po.status==='approved' && !po.is_archived && !po.deleted_at && (
+                                          <button type="button" disabled={!!busy} onClick={()=>{setOpenActionDropdownId(null);setRecodePO(po);}} className="w-full text-left px-3 py-1.5 flex items-center gap-2 text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors"><RotateCcw size={13}/><span>Recode production</span></button>
+                                        )}
                                         {/* Edit: Coordinator only, draft only */}
                                         {isCoordinator && po.status === 'draft' && (
                                           <button
@@ -3404,7 +3410,7 @@ export default function PurchaseOrdersPage() {
                       <p className="text-xs text-slate-500">
                         {h.user_name || 'Unknown user'} · {new Date(h.created_at).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
                       </p>
-                      {(h.action === 'po_voided' || h.action === 'po_reverted_to_draft') && h.details && (
+                      {(h.action === 'po_voided' || h.action === 'po_reverted_to_draft' || h.action === 'po_recoded') && h.details && (
                         <p className="text-xs text-slate-600 mt-0.5">{h.details}</p>
                       )}
                     </li>
@@ -3837,6 +3843,7 @@ export default function PurchaseOrdersPage() {
         </div>
       )}
 
+      {recodePO && <PORecodeModal po={recodePO} productions={productions} onClose={()=>setRecodePO(null)} onDone={loadData}/>}
       {/* Edit PO Modal — draft only */}
       {editPO && (
         <div className="fixed inset-0 z-50 flex items-start justify-center p-4 overflow-y-auto">

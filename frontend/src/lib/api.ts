@@ -714,6 +714,8 @@ export const purchaseOrdersApi = {
     request<{ message: string; purchase_order: PurchaseOrder }>(`/api/purchase-orders/${id}/approve`, {
       method: 'POST', body: {},
     }),
+  recode: (id: string, data: {production_id:string;expected_production_id:string;set_code:string;reason:string}) =>
+    request<{message:string;purchase_order:PurchaseOrder}>(`/api/purchase-orders/${id}/recode`,{method:'POST',body:data}),
   revertToDraft: (id: string) =>
     request<{ message: string; purchase_order: PurchaseOrder }>(`/api/purchase-orders/${id}/revert-to-draft`, {
       method: 'POST', body: {},
