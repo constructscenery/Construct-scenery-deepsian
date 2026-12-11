@@ -28,7 +28,7 @@ export default function ManagementActions({ data, variance }: { data: DashboardD
     <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
       <div className="px-5 py-4 border-b border-slate-100">
         <h2 className="text-slate-900 font-semibold text-sm">Management Action Centre</h2>
-        <p className="text-xs text-slate-500 mt-1">Read-only exceptions · resolve in the source module</p>
+        <p className="text-xs text-slate-500 mt-1">Company-wide exceptions · source screens retain production/week or current/completed scope</p>
       </div>
       {(!data || !variance) && <p className="px-5 py-3 text-xs text-amber-700">Some feeds are unavailable or still loading; this list may be incomplete.</p>}
       {items.map(i => (

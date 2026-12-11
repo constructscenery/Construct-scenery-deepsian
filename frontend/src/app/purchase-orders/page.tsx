@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
+import { createRequestFence, pendingPurchaseOrder, rowsMatchProduction } from '@/lib/workflowIntegrity';
 import TopBar from '@/components/TopBar';
 import { ColumnHeader, SortState } from '@/components/ColumnHeader';
 import { useAuth } from '@/contexts/AuthContext';
@@ -367,7 +368,12 @@ export default function PurchaseOrdersPage() {
   const isCoordinator = !isGuest; // All non-guests can act as coordinator
   const isAccountant = !isGuest; // All non-guests can act as accountant
 
-  const [pos, setPos] = useState<PurchaseOrder[]>([]);
+  const [rawPos, setPos] = useState<PurchaseOrder[]>([]);
+  const emptyPos = useRef<PurchaseOrder[]>([]).current;
+  const fence = useRef(createRequestFence()).current;
+  const [linkReady, setLinkReady] = useState(false);
+  const [requestedScope, setRequestedScope] = useState<string | null>(null);
+  const [loadedScope, setLoadedScope] = useState<string | null>(null);
   const [productions, setProductions] = useState<Production[]>([]);
   const [suppliers, setSuppliers] = useState<string[]>([]);
   const [suppliersList, setSuppliersList] = useState<Supplier[]>([]);
@@ -375,7 +381,7 @@ export default function PurchaseOrdersPage() {
   const [setsCache, setSetsCache] = useState<Record<string, SetCodeOption[]>>({});
   const [accountCodes, setAccountCodes] = useState<string[]>([]);
   const [expenditureTypes, setExpenditureTypes] = useState<ExpenditureType[]>(EXPENDITURE_TYPES_DEFAULT);
-  const [loading, setLoading] = useState(true);
+  const [requestLoading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
 
   const [showImportModal, setShowImportModal] = useState(false);
@@ -391,7 +397,7 @@ export default function PurchaseOrdersPage() {
 
   const [statusFilter, setStatusFilter] = useState<TabFilter>(isMD ? 'approved' : 'all');
   const [actionError, setActionError] = useState<{ id: string; msg: string } | null>(null);
-  const [loadError, setLoadError] = useState('');
+  const [rawLoadError, setLoadError] = useState('');
   const [permanentDeletePO, setPermanentDeletePO] = useState<PurchaseOrder | null>(null);
   const [permanentDeletingPO, setPermanentDeletingPO] = useState(false);
   const [search, setSearch] = useState('');
@@ -459,6 +465,7 @@ export default function PurchaseOrdersPage() {
     if (id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
       setPoFilters(prev => ({...prev, production_id:id})); setShowFilters(true); setPage(1);
     }
+    setLinkReady(true);
   }, []);
 
   const activeFilterCount = Object.values(poFilters).filter((v) => v !== '').length;
@@ -481,6 +488,15 @@ export default function PurchaseOrdersPage() {
 
   const [viewMode, setViewMode] = useState<'purchasing' | 'accounting'>('purchasing');
   const [poScope, setPoScope] = useState<'current' | 'completed'>('current');
+  const requestScope = JSON.stringify([user?.id, poFilters, statusFilter, poScope]);
+  const loading = !linkReady || requestedScope !== requestScope || requestLoading;
+  const loadError = requestedScope === requestScope ? rawLoadError : '';
+  const pos = loadedScope === requestScope && !loadError ? rawPos : emptyPos;
+  useLayoutEffect(() => {
+    fence.enter(requestScope);
+    setSelectedPoIds(new Set());
+    return () => fence.leave();
+  }, [requestScope, fence]);
   const [viewFullPO, setViewFullPO] = useState<PurchaseOrder | null>(null);
   const [supplierOverviewModal, setSupplierOverviewModal] = useState<string | null>(null);
 
@@ -801,6 +817,11 @@ export default function PurchaseOrdersPage() {
   }, [newForm, newStep]);
 
   const loadData = useCallback(async () => {
+    if (!linkReady) return;
+    const isCurrent = fence.begin(requestScope);
+    if (!isCurrent) return;
+    setRequestedScope(requestScope);
+    setLoadError('');
     setLoading(true);
     try {
       const params: Record<string, string> = {};
@@ -828,15 +849,21 @@ export default function PurchaseOrdersPage() {
         purchaseOrdersApi.list(Object.keys(params).length ? params : undefined),
         productionsApi.list(),
       ]);
+      if (!isCurrent()) return;
+      if (!rowsMatchProduction(poList, poFilters.production_id)) throw new Error('Purchase order response did not match the selected production. Please retry.');
       setPos(poList);
+      setLoadedScope(requestScope);
       setProductions(prodList);
       setLoadError('');
     } catch (err: unknown) {
+      if (!isCurrent()) return;
+      setLoadedScope(null);
+      setPos([]);
       setLoadError(err instanceof Error ? err.message : 'Unable to load purchase orders');
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }, [poFilters, statusFilter, poScope]);
+  }, [poFilters, statusFilter, poScope, requestScope, linkReady, fence]);
 
   useEffect(() => {
     loadData();
@@ -847,7 +874,7 @@ export default function PurchaseOrdersPage() {
     const matchStatus =
       statusFilter === 'all' ? true :
         statusFilter === 'archived' ? Boolean(po.is_archived) :
-          statusFilter === 'pending' ? (po.status === 'submitted' || po.status === 'invoice_received') :
+          statusFilter === 'pending' ? pendingPurchaseOrder(po.status) :
             po.status === statusFilter;
     const q = search.toLowerCase();
     const prodName = (po.prod_name || productions.find(p => p.id === po.production_id)?.name || '').toLowerCase();
@@ -1494,10 +1521,10 @@ export default function PurchaseOrdersPage() {
               </div>
             ))
             : [
-              { label: 'Total POs', value: String(totalPOs), sub: 'all statuses' },
-              { label: 'Approved Spend', value: fmt(approvedSpend), sub: 'inc. VAT' },
-              { label: 'Awaiting Action', value: String(awaitingAction), sub: 'submitted or invoice received' },
-              { label: 'Total Committed', value: fmt(totalCommitted), sub: 'all statuses' },
+              { label: 'Total POs', value: loadError ? '—' : String(totalPOs), sub: 'all statuses in selected scope' },
+              { label: 'Approved Spend', value: loadError ? '—' : fmt(approvedSpend), sub: 'inc. VAT' },
+              { label: 'Awaiting Action', value: loadError ? '—' : String(awaitingAction), sub: 'submitted or invoice received' },
+              { label: 'Total Committed', value: loadError ? '—' : fmt(totalCommitted), sub: 'all statuses in selected scope' },
             ].map((s) => (
               <div key={s.label} className="bg-white rounded-lg border border-slate-200 px-4 py-2.5 shadow-2xs">
                 <p className="text-slate-500 text-xs font-normal">{s.label}</p>
@@ -1959,8 +1986,8 @@ export default function PurchaseOrdersPage() {
                         <EmptyStateRow
                           colSpan={11}
                           icon={FileText}
-                          title="No purchase orders yet"
-                          description="No purchase orders have been raised in the database."
+                          title="No purchase orders in this scope"
+                          description="No purchase orders were returned for the selected production or filters."
                           recommendation="Select an active production and supplier to generate your first purchase order."
                           action={!isGuest ? {
                             label: 'Raise Purchase Order',
@@ -2656,7 +2683,7 @@ export default function PurchaseOrdersPage() {
                 <div className="flex items-baseline justify-between">
                   <span className="text-xs font-normal text-slate-500">Gross Spent (inc. VAT)</span>
                   <span className="text-lg font-normal text-slate-900">
-                    {fmt(accountingSupplierSpendData.totalGross)}
+                    {loading || loadError ? '—' : fmt(accountingSupplierSpendData.totalGross)}
                   </span>
                 </div>
 
@@ -2664,19 +2691,19 @@ export default function PurchaseOrdersPage() {
                   <div className="text-left">
                     <p className="text-xs font-normal text-slate-400">Net Spent</p>
                     <p className="text-xs font-normal text-slate-700 mt-0.5">
-                      {fmt(accountingSupplierSpendData.totalNet)}
+                      {loading || loadError ? '—' : fmt(accountingSupplierSpendData.totalNet)}
                     </p>
                   </div>
                   <div className="text-center">
                     <p className="text-xs font-normal text-slate-400">Total VAT</p>
                     <p className="text-xs font-normal text-slate-700 mt-0.5">
-                      {fmt(accountingSupplierSpendData.totalVAT)}
+                      {loading || loadError ? '—' : fmt(accountingSupplierSpendData.totalVAT)}
                     </p>
                   </div>
                   <div className="text-right">
                     <p className="text-xs font-normal text-slate-400">Total POs</p>
                     <p className="text-xs font-normal text-slate-700 mt-0.5">
-                      {accountingSupplierSpendData.count}
+                      {loading || loadError ? '—' : accountingSupplierSpendData.count}
                     </p>
                   </div>
                 </div>
