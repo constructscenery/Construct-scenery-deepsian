@@ -368,6 +368,28 @@ const getPOById = async (req, res) => {
 };
 
 // ─── PUT / PATCH /api/purchase-orders/:id ────────────────────────────────────
+const { validateRecode, recodeApprovedPO, RecodeError } = require('../services/poRecodeService');
+
+const recodePO = async (req,res) => {
+  let input;
+  try { input=validateRecode(req.params.id,req.body); }
+  catch(err){ return res.status(400).json({error:err.message}); }
+  const client=await db.connect();
+  try{
+    await client.query('BEGIN');
+    await client.query("SET LOCAL lock_timeout='3s'");
+    await client.query("SET LOCAL statement_timeout='15s'");
+    const updated=await recodeApprovedPO(client,req.params.id,input,req.user);
+    await client.query('COMMIT');
+    res.json({message:'Purchase order and booked cost recoded.',purchase_order:updated});
+  }catch(err){
+    await client.query('ROLLBACK');
+    if(err instanceof RecodeError)return res.status(err.status).json({error:err.message});
+    console.error('recodePO:',err);
+    res.status(500).json({error:'Recoding failed; no changes committed.'});
+  }finally{client.release();}
+};
+
 const updatePO = async (req, res) => {
   const allowed = [
     'supplier_id',
@@ -398,9 +420,10 @@ const updatePO = async (req, res) => {
     const setClause = fields.map((f, i) => `${f} = $${i + 1}`).join(', ');
 
     const { rows } = await db.query(
-      `UPDATE purchase_orders SET ${setClause} WHERE id = $${fields.length + 1} RETURNING *`,
+      `UPDATE purchase_orders SET ${setClause} WHERE id = ${fields.length + 1} AND status NOT IN ('approved','voided') AND deleted_at IS NULL AND is_archived IS NOT TRUE RETURNING *`,
       [...values, req.params.id]
     );
+    if (!rows[0]) return res.status(409).json({ error: 'Purchase order status changed; refresh and retry.' });
     const warnings = (updates.set_code !== undefined || updates.production_id !== undefined) ? await poSetCodeWarnings(rows[0]) : [];
     res.json(warnings.length ? { ...rows[0], warnings } : rows[0]);
   } catch (err) {
@@ -598,7 +621,7 @@ const approvePO = async (req, res) => {
       `SELECT po.*, p.name AS prod_name
        FROM purchase_orders po
        JOIN productions p ON po.production_id = p.id
-       WHERE po.id = $1`,
+       WHERE po.id = $1 FOR UPDATE OF po`,
       [req.params.id]
     );
 
@@ -1069,7 +1092,7 @@ const bulkFinalBackupPdf = async (req, res) => {
 
 module.exports = {
   getAccountCodes,
-  getAllPOs, getPOById, updatePO,
+  getAllPOs, getPOById, updatePO, recodePO,
   createPO,
   issuePO, submitPO,
   attachInvoice, downloadInvoice, viewInvoice, deleteInvoice,

@@ -36,6 +36,7 @@ router.get('/:id/invoice/download',      ctrl.downloadInvoice);
 router.get('/:id/invoice/view',          ctrl.viewInvoice);
 router.delete('/:id/invoice',            requireRole(...ALL_ROLES), ctrl.deleteInvoice);
 router.post('/:id/approve',              requireRole(...ALL_ROLES), ctrl.approvePO);
+router.post('/:id/recode',                requireRole('managing_director','construction_accountant'), ctrl.recodePO);
 router.post('/:id/revert-to-draft',      requireRole(...ALL_ROLES), ctrl.revertPOToDraft);
 router.post('/:id/void',                 requireRole(...ALL_ROLES), ctrl.voidPO);
 router.post('/:id/unvoid',               requireRole(...ALL_ROLES), ctrl.unvoidPO);
