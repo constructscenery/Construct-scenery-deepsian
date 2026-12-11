@@ -11,6 +11,7 @@ function fixture({order=po,jobs=[job(a),job(b)],entries=[{id:e,production_id:a,e
  if(sql.includes('SELECT * FROM purchase_orders'))return {rows:[order]};
  if(sql.includes('FROM productions'))return {rows:jobs};
  if(sql.includes('FROM cost_report_entries e'))return {rows:entries};
+ if(sql.startsWith('LOCK TABLE'))return {rows:[]};
  if(sql.includes('SELECT EXISTS'))return {rows:[{restricted}]};
  if(sql.startsWith('UPDATE purchase_orders'))return {rows:[{...po,production_id:params[0],set_code:params[1]}]};
  if(sql.startsWith('UPDATE cost_report_entries'))return {rows:[{id:e}]};

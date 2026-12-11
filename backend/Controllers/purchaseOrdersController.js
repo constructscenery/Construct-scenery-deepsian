@@ -377,6 +377,8 @@ const recodePO = async (req,res) => {
   const client=await db.connect();
   try{
     await client.query('BEGIN');
+    await client.query("SET LOCAL lock_timeout='3s'");
+    await client.query("SET LOCAL statement_timeout='15s'");
     const updated=await recodeApprovedPO(client,req.params.id,input,req.user);
     await client.query('COMMIT');
     res.json({message:'Purchase order and booked cost recoded.',purchase_order:updated});
@@ -619,7 +621,7 @@ const approvePO = async (req, res) => {
       `SELECT po.*, p.name AS prod_name
        FROM purchase_orders po
        JOIN productions p ON po.production_id = p.id
-       WHERE po.id = $1`,
+       WHERE po.id = $1 FOR UPDATE OF po`,
       [req.params.id]
     );
 
